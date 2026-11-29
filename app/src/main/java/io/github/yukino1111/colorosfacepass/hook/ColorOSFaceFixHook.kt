@@ -101,6 +101,9 @@ object ColorOSFaceFixHook {
             method.isAccessible = true
 
             module.hook(method).intercept { chain ->
+                if (!isHardwareCryptoEnabled()) {
+                    return@intercept chain.proceed()
+                }
                 inGetAuthenticatorIds.set(true)
                 try {
                     val result = chain.proceed() as? LongArray
@@ -151,7 +154,15 @@ object ColorOSFaceFixHook {
                 val pkg = runCatching { authSessionOpPackageField?.get(session) as? String }.getOrNull()
                 val modality = resolveSessionSensorModality(session, sensorId)
 
-                if (!strong && modality == TYPE_FACE && token != null && token.size == 69 && pkg != null && isPackageAllowed(pkg)) {
+                if (!strong &&
+                    modality == TYPE_FACE &&
+                    token != null &&
+                    token.size == 69 &&
+                    hasNonZeroMac(token) &&
+                    pkg != null &&
+                    isHardwareCryptoEnabled() &&
+                    isPackageAllowed(pkg)
+                ) {
                     val updatedArgs = chain.args.toTypedArray()
                     updatedArgs[1] = true
                     module.log(
@@ -308,6 +319,14 @@ object ColorOSFaceFixHook {
             return false
         }
         if (operationId != 0L) {
+            if (!isHardwareCryptoEnabled()) {
+                module.log(
+                    Log.INFO,
+                    TAG,
+                    "blocked 4095 upgrade for key-bound request pkg=$packageName operationId=$operationId",
+                )
+                return false
+            }
             module.log(
                 Log.INFO,
                 TAG,
@@ -454,6 +473,13 @@ object ColorOSFaceFixHook {
             val currentAt = atClass.getDeclaredMethod("currentActivityThread").invoke(null)
             atClass.getDeclaredMethod("getSystemContext").invoke(currentAt) as? Context
         }.getOrNull()
+
+    private fun hasNonZeroMac(token: ByteArray): Boolean = (37 until 69).any { token[it].toInt() != 0 }
+
+    private fun isHardwareCryptoEnabled(): Boolean {
+        val context = getOrFindSystemContext()
+        return ConfigClient.isHardwareCryptoEnabled(context)
+    }
 
     private fun isPackageAllowed(packageName: String): Boolean {
         val context = getOrFindSystemContext()

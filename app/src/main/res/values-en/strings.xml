@@ -29,4 +29,6 @@
     <string name="about_open_failed">No browser found, URL copied to clipboard</string>
     <string name="language_switch_label">中/EN</string>
     <string name="language_switch_cd">Switch language</string>
+    <string name="hardware_crypto_title">Hardware Keystore Face Unlock</string>
+    <string name="hardware_crypto_desc">Allow face unlock for CryptoObject / banking keys (apps re-enable biometrics once; requires TEE-signed Face HAT)</string>
 </resources>

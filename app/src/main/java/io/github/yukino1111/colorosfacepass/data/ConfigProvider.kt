@@ -12,6 +12,7 @@ class ConfigProvider : ContentProvider() {
         const val METHOD_GET_CONFIG = "getConfig"
         const val KEY_MODE = "mode"
         const val KEY_PACKAGES = "packages"
+        const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
     }
 
     override fun onCreate(): Boolean = true
@@ -25,9 +26,11 @@ class ConfigProvider : ContentProvider() {
             val ctx = context ?: return null
             val mode = ConfigManager.getMode(ctx)
             val packages = ArrayList(ConfigManager.getPackages(ctx))
+            val hardwareCrypto = ConfigManager.isHardwareCryptoEnabled(ctx)
             return Bundle().apply {
                 putString(KEY_MODE, mode)
                 putStringArrayList(KEY_PACKAGES, packages)
+                putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
             }
         }
         return null

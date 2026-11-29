@@ -32,6 +32,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.loadingindicator.LoadingIndicator
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import io.github.yukino1111.colorosfacepass.BuildConfig
 import io.github.yukino1111.colorosfacepass.R
@@ -48,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnLanguage: MaterialButton
     private lateinit var etSearch: TextInputEditText
     private lateinit var toggleMode: MaterialButtonToggleGroup
+    private lateinit var switchHardwareCrypto: MaterialSwitch
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var tvCount: TextView
     private lateinit var rvApps: RecyclerView
@@ -79,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         btnLanguage = findViewById(R.id.btn_language)
         etSearch = findViewById(R.id.et_search)
         toggleMode = findViewById(R.id.toggle_mode)
+        switchHardwareCrypto = findViewById(R.id.switch_hardware_crypto)
         chipGroupFilter = findViewById(R.id.chip_group_filter)
         tvCount = findViewById(R.id.tv_count)
         rvApps = findViewById(R.id.rv_apps)
@@ -101,6 +104,9 @@ class MainActivity : AppCompatActivity() {
         } else {
             toggleMode.check(R.id.btn_whitelist)
         }
+
+        // Set initial hardware crypto toggle state
+        switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
 
         // Set initial filter chip
         chipGroupFilter.check(R.id.chip_all)
@@ -151,6 +157,10 @@ class MainActivity : AppCompatActivity() {
                 saveCurrentSelection()
                 updateCountText()
             }
+        }
+
+        switchHardwareCrypto.setOnCheckedChangeListener { _, isChecked ->
+            ConfigManager.setHardwareCryptoEnabled(this, isChecked)
         }
 
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->

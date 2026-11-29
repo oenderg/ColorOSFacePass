@@ -29,4 +29,6 @@
     <string name="about_open_failed">未找到可用浏览器，链接已复制到剪贴板</string>
     <string name="language_switch_label">中/EN</string>
     <string name="language_switch_cd">切换中英文</string>
+    <string name="hardware_crypto_title">硬件密钥库人脸解锁</string>
+    <string name="hardware_crypto_desc">允许对 CryptoObject 加密密钥使用人脸解锁（首次切换需重新开启应用生物识别，需设备 TEE 支持）</string>
 </resources>
