@@ -13,6 +13,7 @@ object ConfigManager {
     const val KEY_MODE = "mode"
     const val KEY_PACKAGES = "packages"
     const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
+    const val KEY_LOCKSCREEN_PAY = "lockscreen_pay"
 
     const val MODE_WHITELIST = "whitelist"
     const val MODE_BLACKLIST = "blacklist"
@@ -59,7 +60,16 @@ object ConfigManager {
         context: Context,
         enabled: Boolean,
     ) {
-        persistConfig(context, getMode(context), getPackages(context), enabled)
+        persistConfig(context, getMode(context), getPackages(context), enabled, isLockscreenPayEnabled(context))
+    }
+
+    fun isLockscreenPayEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_LOCKSCREEN_PAY, false)
+
+    fun setLockscreenPayEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        persistConfig(context, getMode(context), getPackages(context), isHardwareCryptoEnabled(context), enabled)
     }
 
     fun saveConfig(
@@ -67,7 +77,7 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
     ) {
-        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context))
+        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context), isLockscreenPayEnabled(context))
     }
 
     private fun persistConfig(
@@ -75,15 +85,17 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
         hardwareCrypto: Boolean,
+        lockscreenPay: Boolean,
     ) {
         getLocalPrefs(context)
             .edit()
             .putString(KEY_MODE, mode)
             .putStringSet(KEY_PACKAGES, packages)
             .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
+            .putBoolean(KEY_LOCKSCREEN_PAY, lockscreenPay)
             .apply()
 
-        syncValuesToRemote(mode, packages, hardwareCrypto)
+        syncValuesToRemote(mode, packages, hardwareCrypto, lockscreenPay)
     }
 
     private fun syncToRemote(context: Context) {
@@ -91,6 +103,7 @@ object ConfigManager {
             mode = getMode(context),
             packages = getPackages(context),
             hardwareCrypto = isHardwareCryptoEnabled(context),
+            lockscreenPay = isLockscreenPayEnabled(context),
         )
     }
 
@@ -98,6 +111,7 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
         hardwareCrypto: Boolean,
+        lockscreenPay: Boolean,
     ) {
         runCatching {
             xposedService?.let { service ->
@@ -107,6 +121,7 @@ object ConfigManager {
                     .putString(KEY_MODE, mode)
                     .putStringSet(KEY_PACKAGES, packages)
                     .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
+                    .putBoolean(KEY_LOCKSCREEN_PAY, lockscreenPay)
                     .commit()
             }
         }.onFailure {
@@ -121,6 +136,7 @@ object ConfigManager {
         getPackages(context).forEach { array.put(it) }
         root.put(KEY_PACKAGES, array)
         root.put(KEY_HARDWARE_CRYPTO, isHardwareCryptoEnabled(context))
+        root.put(KEY_LOCKSCREEN_PAY, isLockscreenPayEnabled(context))
         return root.toString(2)
     }
 
@@ -142,7 +158,13 @@ object ConfigManager {
                 } else {
                     isHardwareCryptoEnabled(context)
                 }
-            persistConfig(context, mode, packages, hardwareCrypto)
+            val lockscreenPay =
+                if (root.has(KEY_LOCKSCREEN_PAY)) {
+                    root.optBoolean(KEY_LOCKSCREEN_PAY, false)
+                } else {
+                    isLockscreenPayEnabled(context)
+                }
+            persistConfig(context, mode, packages, hardwareCrypto, lockscreenPay)
             true
         }.getOrDefault(false)
 }

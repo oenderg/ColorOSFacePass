@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSearch: TextInputEditText
     private lateinit var toggleMode: MaterialButtonToggleGroup
     private lateinit var switchHardwareCrypto: MaterialSwitch
+    private lateinit var switchLockscreenPay: MaterialSwitch
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var tvCount: TextView
     private lateinit var rvApps: RecyclerView
@@ -82,6 +83,7 @@ class MainActivity : AppCompatActivity() {
         etSearch = findViewById(R.id.et_search)
         toggleMode = findViewById(R.id.toggle_mode)
         switchHardwareCrypto = findViewById(R.id.switch_hardware_crypto)
+        switchLockscreenPay = findViewById(R.id.switch_lockscreen_pay)
         chipGroupFilter = findViewById(R.id.chip_group_filter)
         tvCount = findViewById(R.id.tv_count)
         rvApps = findViewById(R.id.rv_apps)
@@ -105,8 +107,9 @@ class MainActivity : AppCompatActivity() {
             toggleMode.check(R.id.btn_whitelist)
         }
 
-        // Set initial hardware crypto toggle state
+        // Set initial hardware crypto & lockscreen pay toggle states
         switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
+        switchLockscreenPay.isChecked = ConfigManager.isLockscreenPayEnabled(this)
 
         // Set initial filter chip
         chipGroupFilter.check(R.id.chip_all)
@@ -161,6 +164,10 @@ class MainActivity : AppCompatActivity() {
 
         switchHardwareCrypto.setOnCheckedChangeListener { _, isChecked ->
             ConfigManager.setHardwareCryptoEnabled(this, isChecked)
+        }
+
+        switchLockscreenPay.setOnCheckedChangeListener { _, isChecked ->
+            ConfigManager.setLockscreenPayEnabled(this, isChecked)
         }
 
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -333,6 +340,7 @@ class MainActivity : AppCompatActivity() {
                         toggleMode.check(R.id.btn_whitelist)
                     }
                     switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
+                    switchLockscreenPay.isChecked = ConfigManager.isLockscreenPayEnabled(this)
                     loadApps()
                 } else {
                     Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()

@@ -31,4 +31,6 @@
     <string name="language_switch_cd">切换中英文</string>
     <string name="hardware_crypto_title">硬件密钥库人脸解锁</string>
     <string name="hardware_crypto_desc">允许对 CryptoObject 加密密钥使用人脸解锁（首次切换需重新开启应用生物识别，需设备 TEE 支持）</string>
+    <string name="lockscreen_pay_title">锁屏人脸免上滑 NFC 支付</string>
+    <string name="lockscreen_pay_desc">锁屏界面人脸解锁后无需上滑，立即允许 NFC / 钱包进行单次碰一碰支付</string>
 </resources>

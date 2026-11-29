@@ -31,4 +31,6 @@
     <string name="language_switch_cd">Switch language</string>
     <string name="hardware_crypto_title">Hardware Keystore Face Unlock</string>
     <string name="hardware_crypto_desc">Allow face unlock for CryptoObject / banking keys (apps re-enable biometrics once; requires TEE-signed Face HAT)</string>
+    <string name="lockscreen_pay_title">Lockscreen Face Unlock NFC Pay</string>
+    <string name="lockscreen_pay_desc">Mark device unlocked for NFC &amp; wallets immediately after lockscreen face unlock without swiping up</string>
 </resources>
