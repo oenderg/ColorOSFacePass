@@ -23,8 +23,13 @@ object BiometricBypassHook {
             "com.android.systemui.biometrics.AuthContainerView",
         )
     private const val TARGET_METHOD_ANIMATED_IN = "onDialogAnimatedIn"
+    private const val TARGET_METHOD_ADD_BIOMETRIC_VIEW = "addBiometricView"
+    private const val PROMPT_VIEW_MODEL_CLASS = "com.android.systemui.biometrics.ui.viewmodel.PromptViewModel"
     private const val CONFIG_FIELD = "mConfig"
     private const val OP_PACKAGE_FIELD = "mOpPackageName"
+    private const val SENSOR_IDS_FIELD = "mSensorIds"
+    private const val FP_PROPS_FIELD = "mFpProps"
+    private const val FACE_PROPS_FIELD = "mFaceProps"
     private const val BUTTON_CONFIRM_ID = "button_confirm"
 
     private const val EVENT_MAX_WAIT_MS = 1_000L
@@ -39,6 +44,11 @@ object BiometricBypassHook {
 
     private var configField: Field? = null
     private var opPackageNameField: Field? = null
+    private var sensorIdsField: Field? = null
+    private var fpPropsField: Field? = null
+    private var facePropsField: Field? = null
+    private var sensorPropIdField: Field? = null
+    private var ensureFingerprintStartedMethod: Method? = null
     private var currentDialogField: Field? = null
     private var containerStateField: Field? = null
 
@@ -68,7 +78,13 @@ object BiometricBypassHook {
 
         configField = targetClass.fieldByBaseName(CONFIG_FIELD)
         opPackageNameField = configField?.type?.fieldByBaseName(OP_PACKAGE_FIELD)
+        sensorIdsField = configField?.type?.fieldByBaseName(SENSOR_IDS_FIELD)
+        fpPropsField = targetClass.fieldByBaseName(FP_PROPS_FIELD)
+        facePropsField = targetClass.fieldByBaseName(FACE_PROPS_FIELD)
         containerStateField = targetClass.fieldByBaseName("mContainerState")
+
+        // 0. Hook addBiometricView to enable simultaneous Face + Fingerprint (Coex) immediately
+        hookAddBiometricView(targetClass)
 
         // 1. Hook onDialogAnimatedIn for tracking, restoring deferred success reasons, and executing deferred confirms
         val animInMethod = targetClass.zeroArgMethodByBaseName(TARGET_METHOD_ANIMATED_IN)
@@ -156,6 +172,110 @@ object BiometricBypassHook {
                 result
             }
             module.log(Log.INFO, TAG, "hooked onAuthenticationSucceeded fallback on ${targetClass.name}")
+        }
+    }
+
+    /**
+     * Enables simultaneous Face + Fingerprint (Coex) immediately by transitioning PromptViewModel
+     * from FingerprintStartMode.Pending -> FingerprintStartMode.Normal before BiometricViewBinder
+     * binds the view. This prevents AOSP/ColorOS from entering implicit face-first mode
+     * (PromptSize.SMALL + delayed fingerprint sensor start).
+     */
+    private fun hookAddBiometricView(targetClass: Class<*>) {
+        val addBiometricViewMethod =
+            targetClass.declaredMethods.firstOrNull {
+                it.name == TARGET_METHOD_ADD_BIOMETRIC_VIEW &&
+                    it.parameterCount >= 1 &&
+                    it.parameterTypes[0].name == PROMPT_VIEW_MODEL_CLASS
+            }
+
+        if (addBiometricViewMethod == null) {
+            module.log(Log.WARN, TAG, "$TARGET_METHOD_ADD_BIOMETRIC_VIEW not found on ${targetClass.name}")
+            return
+        }
+
+        addBiometricViewMethod.isAccessible = true
+        module.hook(addBiometricViewMethod).intercept { chain ->
+            val authContainerView = chain.thisObject as? View
+            val promptViewModel = chain.getArg(0)
+
+            if (authContainerView != null && promptViewModel != null) {
+                val opPackageName = readOpPackageName(authContainerView)
+                val isAllowed = ConfigClient.isAllowed(authContainerView.context, opPackageName)
+                if (isAllowed && isCoexPrompt(authContainerView)) {
+                    enableSimultaneousCoex(promptViewModel, opPackageName)
+                }
+            }
+
+            chain.proceed()
+        }
+        module.log(
+            Log.INFO,
+            TAG,
+            "hooked ${addBiometricViewMethod.name}(params=${addBiometricViewMethod.parameterCount}) on ${targetClass.name}",
+        )
+    }
+
+    private fun isCoexPrompt(authContainerView: View): Boolean {
+        val config = runCatching { configField?.get(authContainerView) }.getOrNull() ?: return false
+        val sensorIds = runCatching { sensorIdsField?.get(config) as? IntArray }.getOrNull() ?: return false
+        if (sensorIds.size < 2) return false
+
+        val fpProps = runCatching { fpPropsField?.get(authContainerView) as? List<*> }.getOrNull() ?: return false
+        val faceProps = runCatching { facePropsField?.get(authContainerView) as? List<*> }.getOrNull() ?: return false
+        if (fpProps.isEmpty() || faceProps.isEmpty()) return false
+
+        return hasMatchingSensor(fpProps, sensorIds) && hasMatchingSensor(faceProps, sensorIds)
+    }
+
+    private fun hasMatchingSensor(
+        props: List<*>,
+        sensorIds: IntArray,
+    ): Boolean =
+        props.any { prop ->
+            val id = readSensorPropId(prop) ?: return@any false
+            id in sensorIds
+        }
+
+    private fun readSensorPropId(prop: Any?): Int? {
+        if (prop == null) return null
+        val field =
+            sensorPropIdField ?: run {
+                var current: Class<*>? = prop.javaClass
+                var found: Field? = null
+                while (current != null && found == null) {
+                    found = current.declaredFields.firstOrNull { it.name == "sensorId" }
+                    current = current.superclass
+                }
+                found?.apply { isAccessible = true }?.also { sensorPropIdField = it }
+            }
+        return runCatching { field?.getInt(prop) }.getOrNull()
+    }
+
+    private fun enableSimultaneousCoex(
+        promptViewModel: Any,
+        opPackageName: String,
+    ) {
+        runCatching {
+            val method =
+                ensureFingerprintStartedMethod ?: promptViewModel.javaClass.declaredMethods
+                    .firstOrNull {
+                        it.name == "ensureFingerprintHasStarted" &&
+                            it.parameterCount == 1 &&
+                            it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                    }?.apply { isAccessible = true }
+                    ?.also { ensureFingerprintStartedMethod = it }
+
+            if (method == null) {
+                module.log(Log.WARN, TAG, "ensureFingerprintHasStarted(boolean) not found on ${promptViewModel.javaClass.name}")
+                return
+            }
+
+            // isDelayed = false -> sets _fingerprintStartMode = FingerprintStartMode.Normal
+            method.invoke(promptViewModel, false)
+            module.log(Log.INFO, TAG, "enabled simultaneous face+fingerprint coex pkg=$opPackageName")
+        }.onFailure {
+            module.log(Log.ERROR, TAG, "failed to enable simultaneous coex pkg=$opPackageName", it)
         }
     }
 
