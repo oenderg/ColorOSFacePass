@@ -24,12 +24,27 @@ object ColorOSFaceFixHook {
     private val pendingOperationIds = Collections.synchronizedMap(WeakHashMap<Any, Long>())
     private val currentOperationId = ThreadLocal<Long>()
     private val allowFaceUpgrade = ThreadLocal<Boolean>()
+    private val inGetAuthenticatorIds = ThreadLocal<Boolean>()
 
     @Volatile
     private var sensorModalityField: Field? = null
 
+    @Volatile
+    private var authSessionOpPackageField: Field? = null
+
+    @Volatile
+    private var authSessionPreAuthInfoField: Field? = null
+
+    @Volatile
+    private var preAuthEligibleSensorsField: Field? = null
+
+    @Volatile
+    private var sensorIdField: Field? = null
+
     fun hook(classLoader: ClassLoader) {
         hookAuthenticate(classLoader)
+        hookGetAuthenticatorIds(classLoader)
+        hookAuthSessionOnSucceeded(classLoader)
         hookPreAuthCreate(classLoader)
         hookPreAuthInfo(classLoader)
         hookUtils(classLoader)
@@ -69,6 +84,140 @@ object ColorOSFaceFixHook {
         }.onFailure {
             module.log(Log.ERROR, TAG, "failed to hook BiometricServiceWrapper#authenticate", it)
         }
+    }
+
+    private fun hookGetAuthenticatorIds(classLoader: ClassLoader) {
+        runCatching {
+            val wrapperClass =
+                Class.forName(
+                    "com.android.server.biometrics.BiometricService\$BiometricServiceWrapper",
+                    false,
+                    classLoader,
+                )
+            val method =
+                wrapperClass.declaredMethods.firstOrNull {
+                    it.name == "getAuthenticatorIds" && it.parameterCount == 1
+                } ?: throw NoSuchMethodException("BiometricServiceWrapper#getAuthenticatorIds not found")
+            method.isAccessible = true
+
+            module.hook(method).intercept { chain ->
+                if (!isHardwareCryptoEnabled()) {
+                    return@intercept chain.proceed()
+                }
+                inGetAuthenticatorIds.set(true)
+                try {
+                    val result = chain.proceed() as? LongArray
+                    val filtered = result?.filter { it != 0L }?.toLongArray()
+                    module.log(
+                        Log.INFO,
+                        TAG,
+                        "getAuthenticatorIds raw=${result?.contentToString()} filtered=${filtered?.contentToString()}",
+                    )
+                    filtered ?: result
+                } finally {
+                    inGetAuthenticatorIds.remove()
+                }
+            }
+            module.log(Log.INFO, TAG, "hooked BiometricServiceWrapper#getAuthenticatorIds")
+        }.onFailure {
+            module.log(Log.ERROR, TAG, "failed to hook BiometricServiceWrapper#getAuthenticatorIds", it)
+        }
+    }
+
+    private fun hookAuthSessionOnSucceeded(classLoader: ClassLoader) {
+        runCatching {
+            val authSessionClass = Class.forName("com.android.server.biometrics.AuthSession", false, classLoader)
+            authSessionOpPackageField =
+                authSessionClass.declaredFields
+                    .firstOrNull { it.name == "mOpPackageName" }
+                    ?.apply { isAccessible = true }
+            authSessionPreAuthInfoField =
+                authSessionClass.declaredFields
+                    .firstOrNull { it.name == "mPreAuthInfo" }
+                    ?.apply { isAccessible = true }
+
+            val method =
+                authSessionClass.declaredMethods.firstOrNull {
+                    it.name == "onAuthenticationSucceeded" &&
+                        it.parameterCount == 3 &&
+                        it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                        it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                        it.parameterTypes[2] == ByteArray::class.java
+                } ?: throw NoSuchMethodException("AuthSession#onAuthenticationSucceeded not found")
+            method.isAccessible = true
+
+            module.hook(method).intercept { chain ->
+                val session = chain.thisObject
+                val sensorId = chain.getArg(0) as? Int ?: -1
+                val strong = chain.getArg(1) as? Boolean ?: false
+                val token = chain.getArg(2) as? ByteArray
+                val pkg = runCatching { authSessionOpPackageField?.get(session) as? String }.getOrNull()
+                val modality = resolveSessionSensorModality(session, sensorId)
+
+                if (!strong &&
+                    modality == TYPE_FACE &&
+                    token != null &&
+                    token.size == 69 &&
+                    hasNonZeroMac(token) &&
+                    pkg != null &&
+                    isHardwareCryptoEnabled() &&
+                    isPackageAllowed(pkg)
+                ) {
+                    val updatedArgs = chain.args.toTypedArray()
+                    updatedArgs[1] = true
+                    module.log(
+                        Log.INFO,
+                        TAG,
+                        "promoted face HardwareAuthToken to strong=true for pkg=$pkg sensorId=$sensorId",
+                    )
+                    return@intercept chain.proceed(updatedArgs)
+                }
+
+                chain.proceed()
+            }
+            module.log(Log.INFO, TAG, "hooked AuthSession#onAuthenticationSucceeded")
+        }.onFailure {
+            module.log(Log.ERROR, TAG, "failed to hook AuthSession#onAuthenticationSucceeded", it)
+        }
+    }
+
+    private fun resolveSessionSensorModality(
+        session: Any?,
+        sensorId: Int,
+    ): Int? {
+        if (session == null) return null
+        return runCatching {
+            val preAuthInfo = authSessionPreAuthInfoField?.get(session) ?: return@runCatching null
+            val eligibleField =
+                preAuthEligibleSensorsField ?: preAuthInfo.javaClass.declaredFields
+                    .firstOrNull { it.name == "eligibleSensors" }
+                    ?.apply { isAccessible = true }
+                    ?.also { preAuthEligibleSensorsField = it }
+            val sensors = eligibleField?.get(preAuthInfo) as? List<*> ?: return@runCatching null
+            for (sensor in sensors) {
+                if (sensor == null) continue
+                val idField =
+                    sensorIdField ?: findFieldInHierarchy(sensor.javaClass, "id")
+                        ?.apply { isAccessible = true }
+                        ?.also { sensorIdField = it }
+                if (idField?.getInt(sensor) == sensorId) {
+                    return@runCatching readSensorModality(sensor)
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun findFieldInHierarchy(
+        start: Class<*>,
+        name: String,
+    ): Field? {
+        var current: Class<*>? = start
+        while (current != null) {
+            current.declaredFields.firstOrNull { it.name == name }?.let { return it }
+            current = current.superclass
+        }
+        return null
     }
 
     private fun hookPreAuthCreate(classLoader: ClassLoader) {
@@ -170,12 +319,19 @@ object ColorOSFaceFixHook {
             return false
         }
         if (operationId != 0L) {
+            if (!isHardwareCryptoEnabled()) {
+                module.log(
+                    Log.INFO,
+                    TAG,
+                    "blocked 4095 upgrade for key-bound request pkg=$packageName operationId=$operationId",
+                )
+                return false
+            }
             module.log(
                 Log.INFO,
                 TAG,
-                "blocked 4095 upgrade for key-bound request pkg=$packageName operationId=$operationId",
+                "allowing 4095 upgrade for key-bound request pkg=$packageName operationId=$operationId",
             )
-            return false
         }
         return if (isPackageAllowed(packageName)) {
             true
@@ -202,11 +358,15 @@ object ColorOSFaceFixHook {
                     runCatching { chain.getArg(1) as? Int }.getOrNull()
                         ?: return@intercept chain.proceed()
 
-                if (allowFaceUpgrade.get() == true &&
+                if ((allowFaceUpgrade.get() == true || inGetAuthenticatorIds.get() == true) &&
                     sensorStrength == OEM_STRENGTH_MASK &&
                     (requestedStrength == STRONG_AUTHENTICATORS || requestedStrength == WEAK_AUTHENTICATORS)
                 ) {
-                    module.log(Log.INFO, TAG, "upgraded face 4095 to requestedStrength=$requestedStrength")
+                    module.log(
+                        Log.INFO,
+                        TAG,
+                        "upgraded face 4095 to requestedStrength=$requestedStrength (inGetAuthIds=${inGetAuthenticatorIds.get() == true})",
+                    )
                     return@intercept true
                 }
 
@@ -313,6 +473,13 @@ object ColorOSFaceFixHook {
             val currentAt = atClass.getDeclaredMethod("currentActivityThread").invoke(null)
             atClass.getDeclaredMethod("getSystemContext").invoke(currentAt) as? Context
         }.getOrNull()
+
+    private fun hasNonZeroMac(token: ByteArray): Boolean = (37 until 69).any { token[it].toInt() != 0 }
+
+    private fun isHardwareCryptoEnabled(): Boolean {
+        val context = getOrFindSystemContext()
+        return ConfigClient.isHardwareCryptoEnabled(context)
+    }
 
     private fun isPackageAllowed(packageName: String): Boolean {
         val context = getOrFindSystemContext()

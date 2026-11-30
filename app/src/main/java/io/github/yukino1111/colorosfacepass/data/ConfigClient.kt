@@ -25,6 +25,10 @@ object ConfigClient {
     var cachedPackages: Set<String> = emptySet()
         private set
 
+    @Volatile
+    var cachedHardwareCrypto: Boolean = false
+        private set
+
     fun refresh(context: Context? = null) {
         val now = SystemClock.uptimeMillis()
         if (now - lastFetchTime < TTL_MS && lastFetchTime != 0L) {
@@ -41,6 +45,7 @@ object ConfigClient {
                 if (bundle != null && (bundle.containsKey("packages") || bundle.containsKey("mode"))) {
                     cachedMode = bundle.getString("mode", "whitelist") ?: "whitelist"
                     cachedPackages = bundle.getStringArrayList("packages")?.toSet() ?: emptySet()
+                    cachedHardwareCrypto = bundle.getBoolean(ConfigProvider.KEY_HARDWARE_CRYPTO, false)
                     lastFetchTime = now
                     hasLoadedValidConfig = true
                     fetched = true
@@ -48,7 +53,7 @@ object ConfigClient {
                         module.log(
                             Log.INFO,
                             TAG,
-                            "ConfigClient refreshed via ContentProvider: mode=$cachedMode, count=${cachedPackages.size}",
+                            "ConfigClient refreshed via ContentProvider: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto",
                         )
                     }
                 }
@@ -66,6 +71,7 @@ object ConfigClient {
                 if (prefs.contains("packages") || prefs.contains("mode")) {
                     cachedMode = prefs.getString("mode", "whitelist") ?: "whitelist"
                     cachedPackages = prefs.getStringSet("packages", emptySet()) ?: emptySet()
+                    cachedHardwareCrypto = prefs.getBoolean(ConfigManager.KEY_HARDWARE_CRYPTO, false)
                     lastFetchTime = now
                     hasLoadedValidConfig = true
                     fetched = true
@@ -73,7 +79,7 @@ object ConfigClient {
                         module.log(
                             Log.INFO,
                             TAG,
-                            "ConfigClient refreshed via remotePrefs: mode=$cachedMode, count=${cachedPackages.size}, pkgs=$cachedPackages",
+                            "ConfigClient refreshed via remotePrefs: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, pkgs=$cachedPackages",
                         )
                     }
                 } else {
@@ -114,5 +120,13 @@ object ConfigClient {
             module.log(Log.INFO, TAG, "isAllowed pkg=$packageName mode=$cachedMode inList=$inList -> $allowed")
         }
         return allowed
+    }
+
+    fun isHardwareCryptoEnabled(context: Context?): Boolean {
+        refresh(context)
+        if (!hasLoadedValidConfig) {
+            return false
+        }
+        return cachedHardwareCrypto
     }
 }
