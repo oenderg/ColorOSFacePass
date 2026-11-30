@@ -59,22 +59,7 @@ object ConfigManager {
         context: Context,
         enabled: Boolean,
     ) {
-        getLocalPrefs(context)
-            .edit()
-            .putBoolean(KEY_HARDWARE_CRYPTO, enabled)
-            .apply()
-
-        runCatching {
-            xposedService?.let { service ->
-                val remotePrefs = service.getRemotePreferences(PREFS_NAME)
-                remotePrefs
-                    .edit()
-                    .putBoolean(KEY_HARDWARE_CRYPTO, enabled)
-                    .commit()
-            }
-        }.onFailure {
-            Log.w(TAG, "Error writing hardware_crypto to remote preferences: ${it.message}")
-        }
+        persistConfig(context, getMode(context), getPackages(context), enabled)
     }
 
     fun saveConfig(
@@ -82,20 +67,42 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
     ) {
-        val hardwareCrypto = isHardwareCryptoEnabled(context)
-        val localPrefs = getLocalPrefs(context)
-        localPrefs
+        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context))
+    }
+
+    private fun persistConfig(
+        context: Context,
+        mode: String,
+        packages: Set<String>,
+        hardwareCrypto: Boolean,
+    ) {
+        getLocalPrefs(context)
             .edit()
             .putString(KEY_MODE, mode)
             .putStringSet(KEY_PACKAGES, packages)
             .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
             .apply()
 
-        // Also write to Xposed remote preferences
+        syncValuesToRemote(mode, packages, hardwareCrypto)
+    }
+
+    private fun syncToRemote(context: Context) {
+        syncValuesToRemote(
+            mode = getMode(context),
+            packages = getPackages(context),
+            hardwareCrypto = isHardwareCryptoEnabled(context),
+        )
+    }
+
+    private fun syncValuesToRemote(
+        mode: String,
+        packages: Set<String>,
+        hardwareCrypto: Boolean,
+    ) {
         runCatching {
             xposedService?.let { service ->
-                val remotePrefs = service.getRemotePreferences(PREFS_NAME)
-                remotePrefs
+                service
+                    .getRemotePreferences(PREFS_NAME)
                     .edit()
                     .putString(KEY_MODE, mode)
                     .putStringSet(KEY_PACKAGES, packages)
@@ -104,23 +111,6 @@ object ConfigManager {
             }
         }.onFailure {
             Log.w(TAG, "Error writing to remote preferences: ${it.message}")
-        }
-    }
-
-    private fun syncToRemote(context: Context) {
-        val mode = getMode(context)
-        val packages = getPackages(context)
-        val hardwareCrypto = isHardwareCryptoEnabled(context)
-        runCatching {
-            xposedService?.let { service ->
-                val remotePrefs = service.getRemotePreferences(PREFS_NAME)
-                remotePrefs
-                    .edit()
-                    .putString(KEY_MODE, mode)
-                    .putStringSet(KEY_PACKAGES, packages)
-                    .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
-                    .commit()
-            }
         }
     }
 
@@ -146,10 +136,13 @@ object ConfigManager {
             for (i in 0 until jsonArray.length()) {
                 packages.add(jsonArray.getString(i))
             }
-            if (root.has(KEY_HARDWARE_CRYPTO)) {
-                setHardwareCryptoEnabled(context, root.optBoolean(KEY_HARDWARE_CRYPTO, false))
-            }
-            saveConfig(context, mode, packages)
+            val hardwareCrypto =
+                if (root.has(KEY_HARDWARE_CRYPTO)) {
+                    root.optBoolean(KEY_HARDWARE_CRYPTO, false)
+                } else {
+                    isHardwareCryptoEnabled(context)
+                }
+            persistConfig(context, mode, packages, hardwareCrypto)
             true
         }.getOrDefault(false)
 }

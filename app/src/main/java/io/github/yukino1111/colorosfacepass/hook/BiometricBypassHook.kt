@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import io.github.yukino1111.colorosfacepass.TAG
+import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.module
 import java.lang.ref.WeakReference
@@ -12,6 +13,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 
 object BiometricBypassHook {
     private const val TYPE_FACE = 8 // android.hardware.biometrics.BiometricAuthenticator.TYPE_FACE
@@ -51,7 +53,7 @@ object BiometricBypassHook {
     private var fpPropsField: Field? = null
     private var facePropsField: Field? = null
     private var promptViewModelField: Field? = null
-    private var sensorPropIdField: Field? = null
+    private val sensorPropIdFields = ConcurrentHashMap<Class<*>, Field>()
     private var ensureFingerprintStartedMethod: Method? = null
     private var currentDialogField: Field? = null
     private var containerStateField: Field? = null
@@ -289,36 +291,20 @@ object BiometricBypassHook {
     private fun isCoexPrompt(authContainerView: View): Boolean {
         val config = runCatching { configField?.get(authContainerView) }.getOrNull() ?: return false
         val sensorIds = runCatching { sensorIdsField?.get(config) as? IntArray }.getOrNull() ?: return false
-        if (sensorIds.size < 2) return false
-
         val fpProps = runCatching { fpPropsField?.get(authContainerView) as? List<*> }.getOrNull() ?: return false
         val faceProps = runCatching { facePropsField?.get(authContainerView) as? List<*> }.getOrNull() ?: return false
-        if (fpProps.isEmpty() || faceProps.isEmpty()) return false
-
-        return hasMatchingSensor(fpProps, sensorIds) && hasMatchingSensor(faceProps, sensorIds)
+        val fpIds = fpProps.mapNotNull(::readSensorPropId)
+        val faceIds = faceProps.mapNotNull(::readSensorPropId)
+        return BiometricPolicy.isCoexSensorSet(sensorIds, fpIds, faceIds)
     }
-
-    private fun hasMatchingSensor(
-        props: List<*>,
-        sensorIds: IntArray,
-    ): Boolean =
-        props.any { prop ->
-            val id = readSensorPropId(prop) ?: return@any false
-            id in sensorIds
-        }
 
     private fun readSensorPropId(prop: Any?): Int? {
         if (prop == null) return null
         val field =
-            sensorPropIdField ?: run {
-                var current: Class<*>? = prop.javaClass
-                var found: Field? = null
-                while (current != null && found == null) {
-                    found = current.declaredFields.firstOrNull { it.name == "sensorId" }
-                    current = current.superclass
+            sensorPropIdFields[prop.javaClass]
+                ?: prop.javaClass.findFieldInHierarchy("sensorId")?.also {
+                    sensorPropIdFields[prop.javaClass] = it
                 }
-                found?.apply { isAccessible = true }?.also { sensorPropIdField = it }
-            }
         return runCatching { field?.getInt(prop) }.getOrNull()
     }
 
@@ -567,19 +553,6 @@ object BiometricBypassHook {
         }
 
         retryUntilShown(authContainerView, buttonId, opPackageName, startUptimeMs)
-    }
-
-    private fun Class<*>.zeroArgMethodByBaseName(base: String): Method? {
-        val zeroArg = declaredMethods.filter { it.parameterCount == 0 }
-        return zeroArg.firstOrNull { it.name == base }
-            ?: zeroArg.firstOrNull { it.name.startsWith("$base\$") }
-    }
-
-    private fun Class<*>.fieldByBaseName(base: String): Field? {
-        val field =
-            declaredFields.firstOrNull { it.name == base }
-                ?: declaredFields.firstOrNull { it.name.startsWith("$base\$") }
-        return field?.apply { isAccessible = true }
     }
 
     private fun readOpPackageName(authContainerView: View): String {

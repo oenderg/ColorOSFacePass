@@ -109,15 +109,13 @@ object ConfigClient {
             return false
         }
 
-        val inList = cachedPackages.contains(packageName)
-        val allowed =
-            when (cachedMode) {
-                "whitelist" -> inList
-                "blacklist" -> !inList
-                else -> true
-            }
+        val allowed = BiometricPolicy.isPackageAllowedByRule(cachedMode, cachedPackages, packageName)
         runCatching {
-            module.log(Log.INFO, TAG, "isAllowed pkg=$packageName mode=$cachedMode inList=$inList -> $allowed")
+            module.log(
+                Log.INFO,
+                TAG,
+                "isAllowed pkg=$packageName mode=$cachedMode inList=${cachedPackages.contains(packageName)} -> $allowed",
+            )
         }
         return allowed
     }

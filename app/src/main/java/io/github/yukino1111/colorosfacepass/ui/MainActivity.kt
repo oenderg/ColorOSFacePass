@@ -332,6 +332,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         toggleMode.check(R.id.btn_whitelist)
                     }
+                    switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
                     loadApps()
                 } else {
                     Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()

@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Binder
 import android.util.Log
+import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.module
 import java.lang.reflect.Field
@@ -13,13 +14,6 @@ import java.util.WeakHashMap
 
 object ColorOSFaceFixHook {
     private const val TAG = "FaceBiometricFix"
-
-    private const val OEM_STRENGTH_MASK = 4095
-    private const val STRONG_AUTHENTICATORS = 15
-    private const val WEAK_AUTHENTICATORS = 255
-    private const val TYPE_FACE = 8
-    private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
-    private const val CODEBOOK_PACKAGE = "com.coloros.codebook"
 
     private val pendingOperationIds = Collections.synchronizedMap(WeakHashMap<Any, Long>())
     private val currentOperationId = ThreadLocal<Long>()
@@ -107,7 +101,7 @@ object ColorOSFaceFixHook {
                 inGetAuthenticatorIds.set(true)
                 try {
                     val result = chain.proceed() as? LongArray
-                    val filtered = result?.filter { it != 0L }?.toLongArray()
+                    val filtered = BiometricPolicy.filterNonZeroAuthenticatorIds(result)
                     module.log(
                         Log.INFO,
                         TAG,
@@ -155,10 +149,8 @@ object ColorOSFaceFixHook {
                 val modality = resolveSessionSensorModality(session, sensorId)
 
                 if (!strong &&
-                    modality == TYPE_FACE &&
-                    token != null &&
-                    token.size == 69 &&
-                    hasNonZeroMac(token) &&
+                    modality == BiometricPolicy.TYPE_FACE &&
+                    BiometricPolicy.hasValidHardwareAuthTokenMac(token) &&
                     pkg != null &&
                     isHardwareCryptoEnabled() &&
                     isPackageAllowed(pkg)
@@ -197,27 +189,13 @@ object ColorOSFaceFixHook {
             for (sensor in sensors) {
                 if (sensor == null) continue
                 val idField =
-                    sensorIdField ?: findFieldInHierarchy(sensor.javaClass, "id")
-                        ?.apply { isAccessible = true }
-                        ?.also { sensorIdField = it }
+                    sensorIdField ?: sensor.javaClass.findFieldInHierarchy("id")?.also { sensorIdField = it }
                 if (idField?.getInt(sensor) == sensorId) {
                     return@runCatching readSensorModality(sensor)
                 }
             }
             null
         }.getOrNull()
-    }
-
-    private fun findFieldInHierarchy(
-        start: Class<*>,
-        name: String,
-    ): Field? {
-        var current: Class<*>? = start
-        while (current != null) {
-            current.declaredFields.firstOrNull { it.name == name }?.let { return it }
-            current = current.superclass
-        }
-        return null
     }
 
     private fun hookPreAuthCreate(classLoader: ClassLoader) {
@@ -312,33 +290,33 @@ object ColorOSFaceFixHook {
         modality: Int?,
         operationId: Long,
     ): Boolean {
-        if (packageName == null || packageName == SYSTEM_UI_PACKAGE || packageName == CODEBOOK_PACKAGE) {
-            return false
-        }
-        if (modality != TYPE_FACE) {
-            return false
-        }
-        if (operationId != 0L) {
-            if (!isHardwareCryptoEnabled()) {
-                module.log(
-                    Log.INFO,
-                    TAG,
-                    "blocked 4095 upgrade for key-bound request pkg=$packageName operationId=$operationId",
-                )
-                return false
-            }
+        val hwCryptoEnabled = if (operationId != 0L) isHardwareCryptoEnabled() else false
+        val allowed =
+            BiometricPolicy.shouldUpgradeFaceEligibility(
+                packageName = packageName,
+                modality = modality,
+                operationId = operationId,
+                hardwareCryptoEnabled = hwCryptoEnabled,
+                isPackageAllowed = ::isPackageAllowed,
+            )
+        if (operationId != 0L && modality == BiometricPolicy.TYPE_FACE &&
+            packageName != null &&
+            packageName != BiometricPolicy.SYSTEM_UI_PACKAGE &&
+            packageName != BiometricPolicy.CODEBOOK_PACKAGE
+        ) {
+            val action = if (hwCryptoEnabled) "allowing" else "blocked"
             module.log(
                 Log.INFO,
                 TAG,
-                "allowing 4095 upgrade for key-bound request pkg=$packageName operationId=$operationId",
+                "$action 4095 upgrade for key-bound request pkg=$packageName operationId=$operationId",
             )
-        }
-        return if (isPackageAllowed(packageName)) {
-            true
-        } else {
+        } else if (!allowed && modality == BiometricPolicy.TYPE_FACE && packageName != null &&
+            packageName != BiometricPolicy.SYSTEM_UI_PACKAGE &&
+            packageName != BiometricPolicy.CODEBOOK_PACKAGE
+        ) {
             module.log(Log.INFO, TAG, "blocked 4095 upgrade by rule for pkg=$packageName")
-            false
         }
+        return allowed
     }
 
     private fun hookUtils(classLoader: ClassLoader) {
@@ -359,8 +337,11 @@ object ColorOSFaceFixHook {
                         ?: return@intercept chain.proceed()
 
                 if ((allowFaceUpgrade.get() == true || inGetAuthenticatorIds.get() == true) &&
-                    sensorStrength == OEM_STRENGTH_MASK &&
-                    (requestedStrength == STRONG_AUTHENTICATORS || requestedStrength == WEAK_AUTHENTICATORS)
+                    sensorStrength == BiometricPolicy.OEM_STRENGTH_MASK &&
+                    (
+                        requestedStrength == BiometricPolicy.STRONG_AUTHENTICATORS ||
+                            requestedStrength == BiometricPolicy.WEAK_AUTHENTICATORS
+                    )
                 ) {
                     module.log(
                         Log.INFO,
@@ -371,14 +352,7 @@ object ColorOSFaceFixHook {
                 }
 
                 // Keep exact ColorOS native implementation for fallback
-                val maskedStrength = sensorStrength and 32767
-                if (((requestedStrength.inv()) and maskedStrength) != 0) return@intercept false
-                var candidate = 1
-                while (candidate <= requestedStrength) {
-                    if (candidate == maskedStrength) return@intercept true
-                    candidate = (candidate shl 1) or 1
-                }
-                false
+                BiometricPolicy.isAtLeastStrengthNative(sensorStrength, requestedStrength)
             }
             module.log(Log.INFO, TAG, "hooked Utils#isAtLeastStrength")
         }.onFailure {
@@ -415,7 +389,7 @@ object ColorOSFaceFixHook {
                     }.getOrDefault(emptyList())
                 val allowedPackage =
                     callerPackages.firstOrNull {
-                        it != CODEBOOK_PACKAGE && ConfigClient.isAllowed(context, it)
+                        it != BiometricPolicy.CODEBOOK_PACKAGE && ConfigClient.isAllowed(context, it)
                     } ?: return@intercept false
 
                 val topPackage = readTopPackage(context)
@@ -438,15 +412,8 @@ object ColorOSFaceFixHook {
     private fun readSensorModality(sensor: Any?): Int? {
         if (sensor == null) return null
         val field =
-            sensorModalityField ?: run {
-                var current: Class<*>? = sensor.javaClass
-                var found: Field? = null
-                while (current != null && found == null) {
-                    found = current.declaredFields.firstOrNull { it.name == "modality" }
-                    current = current.superclass
-                }
-                found?.apply { isAccessible = true }?.also { sensorModalityField = it }
-            }
+            sensorModalityField
+                ?: sensor.javaClass.findFieldInHierarchy("modality")?.also { sensorModalityField = it }
         return runCatching { field?.getInt(sensor) }.getOrNull()
     }
 
@@ -473,8 +440,6 @@ object ColorOSFaceFixHook {
             val currentAt = atClass.getDeclaredMethod("currentActivityThread").invoke(null)
             atClass.getDeclaredMethod("getSystemContext").invoke(currentAt) as? Context
         }.getOrNull()
-
-    private fun hasNonZeroMac(token: ByteArray): Boolean = (37 until 69).any { token[it].toInt() != 0 }
 
     private fun isHardwareCryptoEnabled(): Boolean {
         val context = getOrFindSystemContext()
