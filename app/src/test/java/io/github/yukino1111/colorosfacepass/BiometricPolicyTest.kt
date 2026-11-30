@@ -3,6 +3,7 @@ package io.github.yukino1111.colorosfacepass
 import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
 import io.github.yukino1111.colorosfacepass.data.ConfigManager
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -148,5 +149,15 @@ class BiometricPolicyTest {
         assertFalse(BiometricPolicy.isCoexSensorSet(intArrayOf(1, 2), listOf(1), listOf(4)))
         assertFalse(BiometricPolicy.isCoexSensorSet(intArrayOf(1, 4), emptyList(), listOf(4)))
         assertTrue(BiometricPolicy.isCoexSensorSet(intArrayOf(1, 4), listOf(1), listOf(4)))
+    }
+
+    @Test
+    fun `legacy prompt sensor list gains face only when it holds exactly one other sensor`() {
+        assertEquals(listOf(1, 4), BiometricPolicy.legacyPromptSensorIdsWithFace(listOf(1), faceSensorId = 4))
+        assertNull(BiometricPolicy.legacyPromptSensorIdsWithFace(emptyList<Int>(), faceSensorId = 4))
+        assertNull(BiometricPolicy.legacyPromptSensorIdsWithFace(listOf(4), faceSensorId = 4))
+        assertNull(BiometricPolicy.legacyPromptSensorIdsWithFace(listOf(1, 4), faceSensorId = 4))
+        assertNull(BiometricPolicy.legacyPromptSensorIdsWithFace(null, faceSensorId = 4))
+        assertNull(BiometricPolicy.legacyPromptSensorIdsWithFace(listOf("1"), faceSensorId = 4))
     }
 }

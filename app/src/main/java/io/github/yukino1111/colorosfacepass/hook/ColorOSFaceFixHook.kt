@@ -8,6 +8,7 @@ import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.module
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
@@ -19,6 +20,12 @@ object ColorOSFaceFixHook {
     private val currentOperationId = ThreadLocal<Long>()
     private val allowFaceUpgrade = ThreadLocal<Boolean>()
     private val inGetAuthenticatorIds = ThreadLocal<Boolean>()
+
+    /** Set while PreAuthInfo.create runs for a legacy FingerprintManager prompt. */
+    private val currentLegacyPrompt = ThreadLocal<Boolean>()
+
+    @Volatile
+    private var isForLegacyMethod: Method? = null
 
     @Volatile
     private var sensorModalityField: Field? = null
@@ -186,15 +193,7 @@ object ColorOSFaceFixHook {
                     ?.apply { isAccessible = true }
                     ?.also { preAuthEligibleSensorsField = it }
             val sensors = eligibleField?.get(preAuthInfo) as? List<*> ?: return@runCatching null
-            for (sensor in sensors) {
-                if (sensor == null) continue
-                val idField =
-                    sensorIdField ?: sensor.javaClass.findFieldInHierarchy("id")?.also { sensorIdField = it }
-                if (idField?.getInt(sensor) == sensorId) {
-                    return@runCatching readSensorModality(sensor)
-                }
-            }
-            null
+            sensors.firstOrNull { readSensorId(it) == sensorId }?.let { readSensorModality(it) }
         }.getOrNull()
     }
 
@@ -220,10 +219,12 @@ object ColorOSFaceFixHook {
                     val promptInfo = chain.getArg(promptInfoIndex)
                     val opId = promptInfo?.let { pendingOperationIds.remove(it) } ?: 0L
                     currentOperationId.set(opId)
+                    currentLegacyPrompt.set(promptInfo != null && readIsForLegacyFingerprintManager(promptInfo))
                     try {
                         chain.proceed()
                     } finally {
                         currentOperationId.remove()
+                        currentLegacyPrompt.remove()
                     }
                 }
             }
@@ -248,6 +249,7 @@ object ColorOSFaceFixHook {
             val types = method.parameterTypes
             val sensorArgIndex = types.indexOf(sensorClass)
             val stringArgIndex = types.indexOfFirst { it == String::class.java }
+            val sensorIdsArgIndex = types.indexOfFirst { List::class.java.isAssignableFrom(it) }
 
             module.hook(method).intercept { chain ->
                 val sensor = if (sensorArgIndex != -1) chain.getArg(sensorArgIndex) else null
@@ -274,7 +276,30 @@ object ColorOSFaceFixHook {
                 }
 
                 try {
-                    chain.proceed()
+                    // Legacy FingerprintManager prompts are limited to the fingerprint sensor; offer face too.
+                    // PromptInfo itself is left alone: two allowed sensor ids would make AuthService demand
+                    // USE_BIOMETRIC_INTERNAL from the app.
+                    val widened =
+                        if (shouldUpgrade && currentLegacyPrompt.get() == true && sensorIdsArgIndex != -1) {
+                            readSensorId(sensor)?.let { faceId ->
+                                BiometricPolicy.legacyPromptSensorIdsWithFace(chain.getArg(sensorIdsArgIndex) as? List<*>, faceId)
+                            }
+                        } else {
+                            null
+                        }
+                    if (widened != null) {
+                        val updatedArgs = chain.args.toTypedArray()
+                        updatedArgs[sensorIdsArgIndex] = widened
+                        val status = chain.proceed(updatedArgs)
+                        module.log(
+                            Log.INFO,
+                            TAG,
+                            "legacy FingerprintManager prompt: offered face pkg=$packageName sensors=$widened status=$status",
+                        )
+                        status
+                    } else {
+                        chain.proceed()
+                    }
                 } finally {
                     allowFaceUpgrade.remove()
                 }
@@ -407,6 +432,25 @@ object ColorOSFaceFixHook {
         }.onFailure {
             module.log(Log.ERROR, TAG, "failed to hook Utils#isForeground", it)
         }
+    }
+
+    private fun readSensorId(sensor: Any?): Int? {
+        if (sensor == null) return null
+        val field =
+            sensorIdField
+                ?: sensor.javaClass.findFieldInHierarchy("id")?.also { sensorIdField = it }
+        return runCatching { field?.getInt(sensor) }.getOrNull()
+    }
+
+    private fun readIsForLegacyFingerprintManager(promptInfo: Any): Boolean {
+        val method =
+            isForLegacyMethod
+                ?: promptInfo.javaClass
+                    .zeroArgMethodByBaseName("isForLegacyFingerprintManager")
+                    ?.apply { isAccessible = true }
+                    ?.also { isForLegacyMethod = it }
+                ?: return false
+        return runCatching { method.invoke(promptInfo) as? Boolean }.getOrNull() ?: false
     }
 
     private fun readSensorModality(sensor: Any?): Int? {
