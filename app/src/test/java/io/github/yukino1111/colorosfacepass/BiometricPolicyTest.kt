@@ -159,4 +159,13 @@ class BiometricPolicyTest {
         assertNull(BiometricPolicy.legacyPromptSensorIdsWithFace(listOf(1, 4), faceSensorId = 4))
         assertNull(BiometricPolicy.legacyPromptSensorIdsWithFace(null, faceSensorId = 4))
     }
+
+    @Test
+    fun `clone face requests map to the main user only without a key and for allowed apps`() {
+        assertEquals(0, BiometricPolicy.faceUserForCloneRequest(999, operationId = 0L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, operationId = 42L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, operationId = 0L, packageAllowed = false))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(0, operationId = 0L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(10, operationId = 0L, packageAllowed = true))
+    }
 }

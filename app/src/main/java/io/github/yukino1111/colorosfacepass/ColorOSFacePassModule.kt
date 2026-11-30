@@ -13,6 +13,7 @@ import io.github.yukino1111.colorosfacepass.hook.ColorOSFaceFixHook
 import io.github.yukino1111.colorosfacepass.hook.FaceHintHook
 import io.github.yukino1111.colorosfacepass.hook.LiveUpdatesGrantHook
 import io.github.yukino1111.colorosfacepass.hook.LockscreenPayHook
+import io.github.yukino1111.colorosfacepass.hook.MultiAppFaceHook
 
 internal const val TAG = "ColorOSFacePass"
 private const val TARGET_PACKAGE = "com.android.systemui"
@@ -53,6 +54,11 @@ class ColorOSFacePassModule : XposedModule() {
             LiveUpdatesGrantHook.hook(param.classLoader, systemReady = false)
         } catch (e: Throwable) {
             log(Log.ERROR, TAG, "failed to install LiveUpdatesGrantHook", e)
+        }
+        try {
+            MultiAppFaceHook.hook(param.classLoader)
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "failed to install MultiAppFaceHook", e)
         }
     }
 
@@ -108,6 +114,11 @@ class ColorOSFacePassModule : XposedModule() {
                 LiveUpdatesGrantHook.hook(classLoader, systemReady = true)
             } catch (e: Throwable) {
                 log(Log.ERROR, TAG, "hot-reload failed to install LiveUpdatesGrantHook", e)
+            }
+            try {
+                MultiAppFaceHook.hook(classLoader)
+            } catch (e: Throwable) {
+                log(Log.ERROR, TAG, "hot-reload failed to install MultiAppFaceHook", e)
             }
         }
     }
