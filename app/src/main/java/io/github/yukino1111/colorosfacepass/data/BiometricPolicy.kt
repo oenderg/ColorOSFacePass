@@ -8,8 +8,9 @@ internal object BiometricPolicy {
     const val SYSTEM_UI_PACKAGE = "com.android.systemui"
     const val CODEBOOK_PACKAGE = "com.coloros.codebook"
 
-    /** ColorOS app clones ("MultiApp") live in this user; they have no face enrolment of their own. */
+    /** The first ColorOS app-clone ("MultiApp") user; further clones get 998, 997, … They have no face of their own. */
     const val MULTI_APP_USER_ID = 999
+    const val CLONE_USER_TYPE = "android.os.usertype.profile.CLONE"
     const val USER_SYSTEM = 0
 
     private const val HAT_LENGTH_BYTES = 69
@@ -93,14 +94,16 @@ internal object BiometricPolicy {
     }
 
     /**
-     * ColorOS lends an app clone (user [MULTI_APP_USER_ID]) the main user's fingerprint by mapping its user id to
-     * [USER_SYSTEM]; face gets no such mapping. Returns the user whose face should answer, or null to leave the
-     * request alone. Key-bound requests are left alone: the clone's keys are bound to the main user's fingerprint
-     * id only, and adding face's id for the clone would invalidate them.
+     * ColorOS lends an app clone (a `profile.CLONE` user such as 999, 998, 997) the main user's fingerprint by mapping
+     * its user id to its parent; face gets no such mapping. Returns the user whose face should answer, or null to
+     * leave the request alone. [cloneParent] is the parent of [userId] if it is a clone, else null. Key-bound
+     * requests are left alone: the clone's keys are bound to the fingerprint id only, and adding face's id for the
+     * clone would invalidate them.
      */
     fun faceUserForCloneRequest(
         userId: Int,
+        cloneParent: Int?,
         operationId: Long,
         packageAllowed: Boolean,
-    ): Int? = if (userId == MULTI_APP_USER_ID && operationId == 0L && packageAllowed) USER_SYSTEM else null
+    ): Int? = if (cloneParent != null && cloneParent != userId && operationId == 0L && packageAllowed) cloneParent else null
 }

@@ -1,11 +1,15 @@
 package io.github.yukino1111.colorosfacepass.hook
 
+import android.content.Context
+import android.os.Binder
+import android.os.UserManager
 import android.util.Log
 import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
 import io.github.yukino1111.colorosfacepass.module
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Face for ColorOS app clones (user 999, "MultiApp"). ColorOS already maps a clone's fingerprint requests to the
+ * Face for ColorOS app clones ("MultiApp" users of type profile.CLONE: 999, 998, 997, …). ColorOS already maps a clone's fingerprint requests to the
  * main user (`[MultiAppBio] … map userId=999 to USER_SYSTEM`); face has no such mapping, so PreAuthInfo reports
  * face as not enrolled (status 7) for the clone. For allowed apps and requests without a Keystore key, this hooks
  * the face authenticator so the clone uses the main user's face:
@@ -74,7 +78,42 @@ object MultiAppFaceHook {
         operationId: Long,
         pkg: String,
     ): Int? {
-        if (userId != BiometricPolicy.MULTI_APP_USER_ID || pkg == "android") return null
-        return BiometricPolicy.faceUserForCloneRequest(userId, operationId, ColorOSFaceFixHook.isPackageAllowed(pkg))
+        if (userId == BiometricPolicy.USER_SYSTEM || pkg == "android") return null
+        val parent = cloneParentOf(userId) ?: return null
+        return BiometricPolicy.faceUserForCloneRequest(userId, parent, operationId, ColorOSFaceFixHook.isPackageAllowed(pkg))
     }
+
+    /** userId -> parent user if it is an app clone, else -1. Clone ids are stable, so lookups are cached. */
+    private val cloneParents = ConcurrentHashMap<Int, Int>()
+
+    private fun cloneParentOf(userId: Int): Int? {
+        cloneParents[userId]?.let { return it.takeIf { p -> p >= 0 } }
+        val ident = Binder.clearCallingIdentity()
+        val parent =
+            runCatching {
+                val context = systemContext() ?: error("no system context")
+                val userManager = context.getSystemService(UserManager::class.java) ?: error("no UserManager")
+                val info =
+                    UserManager::class.java
+                        .getMethod("getUserInfo", Int::class.javaPrimitiveType)
+                        .invoke(userManager, userId) ?: return@runCatching -1
+                val type = info.javaClass.getField("userType").get(info) as? String
+                val group = info.javaClass.getField("profileGroupId").getInt(info)
+                if (type == BiometricPolicy.CLONE_USER_TYPE && group >= 0 && group != userId) group else -1
+            }.also { Binder.restoreCallingIdentity(ident) }
+                .getOrElse {
+                    module.log(Log.WARN, TAG, "user $userId lookup failed (${it.javaClass.simpleName}); assuming 999 is the only clone")
+                    return if (userId == BiometricPolicy.MULTI_APP_USER_ID) BiometricPolicy.USER_SYSTEM else null
+                }
+        cloneParents[userId] = parent
+        if (parent >= 0) module.log(Log.INFO, TAG, "user $userId is an app clone of user $parent")
+        return parent.takeIf { it >= 0 }
+    }
+
+    private fun systemContext(): Context? =
+        runCatching {
+            val at = Class.forName("android.app.ActivityThread")
+            val current = at.getDeclaredMethod("currentActivityThread").invoke(null) ?: return null
+            at.getDeclaredMethod("getSystemContext").invoke(current) as? Context
+        }.getOrNull()
 }

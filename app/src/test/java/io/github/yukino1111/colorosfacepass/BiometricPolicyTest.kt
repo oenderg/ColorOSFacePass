@@ -161,11 +161,14 @@ class BiometricPolicyTest {
     }
 
     @Test
-    fun `clone face requests map to the main user only without a key and for allowed apps`() {
-        assertEquals(0, BiometricPolicy.faceUserForCloneRequest(999, operationId = 0L, packageAllowed = true))
-        assertNull(BiometricPolicy.faceUserForCloneRequest(999, operationId = 42L, packageAllowed = true))
-        assertNull(BiometricPolicy.faceUserForCloneRequest(999, operationId = 0L, packageAllowed = false))
-        assertNull(BiometricPolicy.faceUserForCloneRequest(0, operationId = 0L, packageAllowed = true))
-        assertNull(BiometricPolicy.faceUserForCloneRequest(10, operationId = 0L, packageAllowed = true))
+    fun `clone face requests map to the parent user only without a key and for allowed apps`() {
+        for (clone in listOf(999, 998, 997)) {
+            assertEquals(0, BiometricPolicy.faceUserForCloneRequest(clone, cloneParent = 0, operationId = 0L, packageAllowed = true))
+        }
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, cloneParent = 0, operationId = 42L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, cloneParent = 0, operationId = 0L, packageAllowed = false))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(0, cloneParent = null, operationId = 0L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(10, cloneParent = null, operationId = 0L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(5, cloneParent = 5, operationId = 0L, packageAllowed = true))
     }
 }
