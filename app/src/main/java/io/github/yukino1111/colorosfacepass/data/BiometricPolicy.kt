@@ -64,6 +64,20 @@ internal object BiometricPolicy {
 
     fun filterNonZeroAuthenticatorIds(ids: LongArray?): LongArray? = ids?.filter { it != 0L }?.toLongArray()
 
+    /**
+     * A legacy FingerprintManager prompt (`PromptInfo#isForLegacyFingerprintManager`) is limited to the one
+     * fingerprint sensor. Returns that sensor list with [faceSensorId] added, or null when the list is not
+     * exactly one other sensor (nothing to widen).
+     */
+    fun legacyPromptSensorIdsWithFace(
+        requestedSensorIds: List<*>?,
+        faceSensorId: Int,
+    ): List<Int>? {
+        val only = requestedSensorIds?.singleOrNull() as? Int ?: return null
+        if (only == faceSensorId) return null
+        return listOf(only, faceSensorId)
+    }
+
     fun isCoexSensorSet(
         sensorIds: IntArray?,
         fpSensorIds: Collection<Int>,
