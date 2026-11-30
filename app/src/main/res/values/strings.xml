@@ -40,4 +40,6 @@
     <string name="face_hint_channel">人脸识别提示</string>
     <string name="face_hint_needs_notifications">本应用通知已关闭，点按开启</string>
     <string name="face_hint_needs_live_updates">本应用的实况通知（Live Updates）未开启，点按前往开启</string>
+    <string name="face_hint_allow_live_updates">开启实况通知</string>
+    <string name="face_hint_allow_failed">无法自动开启，正在打开设置</string>
 </resources>

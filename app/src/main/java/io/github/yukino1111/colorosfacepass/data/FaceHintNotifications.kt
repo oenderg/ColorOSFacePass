@@ -16,6 +16,13 @@ object FaceHintNotifications {
     const val CHANNEL_ID = "face_hint"
     const val NOTIFICATION_ID = 4096
     const val PROMOTION_SETTINGS_ACTION = "android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS"
+    const val MODULE_PACKAGE = "io.github.yukino1111.colorosfacepass"
+
+    /** Broadcast to system_server (package "android"): turn on Live updates for the module app. */
+    const val ACTION_ALLOW_LIVE_UPDATES = "io.github.yukino1111.colorosfacepass.action.ALLOW_LIVE_UPDATES"
+
+    /** Signature permission declared by the module app; only it can send [ACTION_ALLOW_LIVE_UPDATES]. */
+    const val PERMISSION_MODULE_CONTROL = "io.github.yukino1111.colorosfacepass.permission.MODULE_CONTROL"
 
     enum class Blocker { NONE, NOTIFICATIONS, LIVE_UPDATES }
 

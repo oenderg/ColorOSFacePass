@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchLockscreenPay: MaterialSwitch
     private lateinit var switchFaceHint: MaterialSwitch
     private lateinit var tvFaceHintStatus: TextView
+    private lateinit var btnAllowLiveUpdates: MaterialButton
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var tvCount: TextView
     private lateinit var rvApps: RecyclerView
@@ -91,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         switchLockscreenPay = findViewById(R.id.switch_lockscreen_pay)
         switchFaceHint = findViewById(R.id.switch_face_hint)
         tvFaceHintStatus = findViewById(R.id.tv_face_hint_status)
+        btnAllowLiveUpdates = findViewById(R.id.btn_allow_live_updates)
         chipGroupFilter = findViewById(R.id.chip_group_filter)
         tvCount = findViewById(R.id.tv_count)
         rvApps = findViewById(R.id.rv_apps)
@@ -205,6 +207,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        btnAllowLiveUpdates.setOnClickListener { allowLiveUpdates() }
+
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
             val filter =
                 when (checkedIds.firstOrNull()) {
@@ -254,6 +258,28 @@ class MainActivity : AppCompatActivity() {
                 tvFaceHintStatus.visibility = View.VISIBLE
             }
         }
+        btnAllowLiveUpdates.visibility =
+            if (blocker == FaceHintNotifications.Blocker.LIVE_UPDATES) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Asks the module's system_server hook to turn on Live updates for this app (signature-protected
+     * broadcast). Falls back to the system setting if it is still off shortly after.
+     */
+    private fun allowLiveUpdates() {
+        btnAllowLiveUpdates.isEnabled = false
+        sendBroadcast(
+            Intent(FaceHintNotifications.ACTION_ALLOW_LIVE_UPDATES).setPackage("android"),
+            FaceHintNotifications.PERMISSION_MODULE_CONTROL,
+        )
+        btnAllowLiveUpdates.postDelayed({
+            btnAllowLiveUpdates.isEnabled = true
+            if (FaceHintNotifications.blocker(this) == FaceHintNotifications.Blocker.LIVE_UPDATES) {
+                Toast.makeText(this, R.string.face_hint_allow_failed, Toast.LENGTH_SHORT).show()
+                openLiveUpdateSettings()
+            }
+            updateFaceHintStatus()
+        }, 600)
     }
 
     private fun openLiveUpdateSettings() {
