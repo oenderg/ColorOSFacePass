@@ -14,6 +14,7 @@ object ConfigManager {
     const val KEY_PACKAGES = "packages"
     const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
     const val KEY_LOCKSCREEN_PAY = "lockscreen_pay"
+    const val KEY_FACE_HINT = "face_hint"
 
     const val MODE_WHITELIST = "whitelist"
     const val MODE_BLACKLIST = "blacklist"
@@ -60,7 +61,7 @@ object ConfigManager {
         context: Context,
         enabled: Boolean,
     ) {
-        persistConfig(context, getMode(context), getPackages(context), enabled, isLockscreenPayEnabled(context))
+        persistConfig(context, getMode(context), getPackages(context), enabled, isLockscreenPayEnabled(context), isFaceHintEnabled(context))
     }
 
     fun isLockscreenPayEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_LOCKSCREEN_PAY, false)
@@ -69,7 +70,30 @@ object ConfigManager {
         context: Context,
         enabled: Boolean,
     ) {
-        persistConfig(context, getMode(context), getPackages(context), isHardwareCryptoEnabled(context), enabled)
+        persistConfig(
+            context,
+            getMode(context),
+            getPackages(context),
+            isHardwareCryptoEnabled(context),
+            enabled,
+            isFaceHintEnabled(context),
+        )
+    }
+
+    fun isFaceHintEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_FACE_HINT, false)
+
+    fun setFaceHintEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        persistConfig(
+            context,
+            getMode(context),
+            getPackages(context),
+            isHardwareCryptoEnabled(context),
+            isLockscreenPayEnabled(context),
+            enabled,
+        )
     }
 
     fun saveConfig(
@@ -77,7 +101,14 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
     ) {
-        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context), isLockscreenPayEnabled(context))
+        persistConfig(
+            context,
+            mode,
+            packages,
+            isHardwareCryptoEnabled(context),
+            isLockscreenPayEnabled(context),
+            isFaceHintEnabled(context),
+        )
     }
 
     private fun persistConfig(
@@ -86,6 +117,7 @@ object ConfigManager {
         packages: Set<String>,
         hardwareCrypto: Boolean,
         lockscreenPay: Boolean,
+        faceHint: Boolean,
     ) {
         getLocalPrefs(context)
             .edit()
@@ -93,9 +125,10 @@ object ConfigManager {
             .putStringSet(KEY_PACKAGES, packages)
             .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
             .putBoolean(KEY_LOCKSCREEN_PAY, lockscreenPay)
+            .putBoolean(KEY_FACE_HINT, faceHint)
             .apply()
 
-        syncValuesToRemote(mode, packages, hardwareCrypto, lockscreenPay)
+        syncValuesToRemote(mode, packages, hardwareCrypto, lockscreenPay, faceHint)
     }
 
     private fun syncToRemote(context: Context) {
@@ -104,6 +137,7 @@ object ConfigManager {
             packages = getPackages(context),
             hardwareCrypto = isHardwareCryptoEnabled(context),
             lockscreenPay = isLockscreenPayEnabled(context),
+            faceHint = isFaceHintEnabled(context),
         )
     }
 
@@ -112,6 +146,7 @@ object ConfigManager {
         packages: Set<String>,
         hardwareCrypto: Boolean,
         lockscreenPay: Boolean,
+        faceHint: Boolean,
     ) {
         runCatching {
             xposedService?.let { service ->
@@ -122,6 +157,7 @@ object ConfigManager {
                     .putStringSet(KEY_PACKAGES, packages)
                     .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
                     .putBoolean(KEY_LOCKSCREEN_PAY, lockscreenPay)
+                    .putBoolean(KEY_FACE_HINT, faceHint)
                     .commit()
             }
         }.onFailure {
@@ -137,6 +173,7 @@ object ConfigManager {
         root.put(KEY_PACKAGES, array)
         root.put(KEY_HARDWARE_CRYPTO, isHardwareCryptoEnabled(context))
         root.put(KEY_LOCKSCREEN_PAY, isLockscreenPayEnabled(context))
+        root.put(KEY_FACE_HINT, isFaceHintEnabled(context))
         return root.toString(2)
     }
 
@@ -164,7 +201,13 @@ object ConfigManager {
                 } else {
                     isLockscreenPayEnabled(context)
                 }
-            persistConfig(context, mode, packages, hardwareCrypto, lockscreenPay)
+            val faceHint =
+                if (root.has(KEY_FACE_HINT)) {
+                    root.optBoolean(KEY_FACE_HINT, false)
+                } else {
+                    isFaceHintEnabled(context)
+                }
+            persistConfig(context, mode, packages, hardwareCrypto, lockscreenPay, faceHint)
             true
         }.getOrDefault(false)
 }

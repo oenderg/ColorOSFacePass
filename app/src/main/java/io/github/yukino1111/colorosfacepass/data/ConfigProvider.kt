@@ -14,6 +14,7 @@ class ConfigProvider : ContentProvider() {
         const val KEY_PACKAGES = "packages"
         const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
         const val KEY_LOCKSCREEN_PAY = "lockscreen_pay"
+        const val KEY_FACE_HINT = "face_hint"
     }
 
     override fun onCreate(): Boolean = true
@@ -29,11 +30,13 @@ class ConfigProvider : ContentProvider() {
             val packages = ArrayList(ConfigManager.getPackages(ctx))
             val hardwareCrypto = ConfigManager.isHardwareCryptoEnabled(ctx)
             val lockscreenPay = ConfigManager.isLockscreenPayEnabled(ctx)
+            val faceHint = ConfigManager.isFaceHintEnabled(ctx)
             return Bundle().apply {
                 putString(KEY_MODE, mode)
                 putStringArrayList(KEY_PACKAGES, packages)
                 putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
                 putBoolean(KEY_LOCKSCREEN_PAY, lockscreenPay)
+                putBoolean(KEY_FACE_HINT, faceHint)
             }
         }
         return null

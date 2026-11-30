@@ -33,4 +33,11 @@
     <string name="hardware_crypto_desc">允许对 CryptoObject 加密密钥使用人脸解锁（首次切换需重新开启应用生物识别，需设备 TEE 支持）</string>
     <string name="lockscreen_pay_title">锁屏人脸免上滑 NFC 支付</string>
     <string name="lockscreen_pay_desc">锁屏界面人脸解锁后无需上滑，立即允许 NFC / 钱包进行单次碰一碰支付</string>
+    <string name="face_hint_title">流体云人脸识别提示</string>
+    <string name="face_hint_desc">应用验证时，人脸识别运行期间在流体云中显示「正在识别人脸」</string>
+    <string name="face_hint_notif_title">正在识别人脸</string>
+    <string name="face_hint_chip">人脸</string>
+    <string name="face_hint_channel">人脸识别提示</string>
+    <string name="face_hint_needs_notifications">本应用通知已关闭，点按开启</string>
+    <string name="face_hint_needs_live_updates">本应用的实况通知（Live Updates）未开启，点按前往开启</string>
 </resources>

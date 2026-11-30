@@ -10,6 +10,7 @@ import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.hook.BiometricBypassHook
 import io.github.yukino1111.colorosfacepass.hook.ColorOSFaceFixHook
+import io.github.yukino1111.colorosfacepass.hook.FaceHintHook
 import io.github.yukino1111.colorosfacepass.hook.LockscreenPayHook
 
 internal const val TAG = "ColorOSFacePass"
@@ -41,6 +42,11 @@ class ColorOSFacePassModule : XposedModule() {
             LockscreenPayHook.hook(param.classLoader)
         } catch (e: Throwable) {
             log(Log.ERROR, TAG, "failed to install LockscreenPayHook", e)
+        }
+        try {
+            FaceHintHook.hook(param.classLoader)
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "failed to install FaceHintHook", e)
         }
     }
 
@@ -86,6 +92,11 @@ class ColorOSFacePassModule : XposedModule() {
                 LockscreenPayHook.hook(classLoader)
             } catch (e: Throwable) {
                 log(Log.ERROR, TAG, "hot-reload failed to install LockscreenPayHook", e)
+            }
+            try {
+                FaceHintHook.hook(classLoader)
+            } catch (e: Throwable) {
+                log(Log.ERROR, TAG, "hot-reload failed to install FaceHintHook", e)
             }
         }
     }

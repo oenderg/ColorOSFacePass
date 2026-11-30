@@ -33,4 +33,11 @@
     <string name="hardware_crypto_desc">Allow face unlock for CryptoObject / banking keys (apps re-enable biometrics once; requires TEE-signed Face HAT)</string>
     <string name="lockscreen_pay_title">Lockscreen Face Unlock NFC Pay</string>
     <string name="lockscreen_pay_desc">Mark device unlocked for NFC &amp; wallets immediately after lockscreen face unlock without swiping up</string>
+    <string name="face_hint_title">Fluid Cloud Face Hint</string>
+    <string name="face_hint_desc">Show \"Looking for your face\" in Fluid Cloud while face recognition runs in an app prompt</string>
+    <string name="face_hint_notif_title">Looking for your face</string>
+    <string name="face_hint_chip">Face</string>
+    <string name="face_hint_channel">Face recognition hint</string>
+    <string name="face_hint_needs_notifications">Notifications are off for this app. Tap to allow.</string>
+    <string name="face_hint_needs_live_updates">Live updates are off for this app. Tap to turn them on.</string>
 </resources>

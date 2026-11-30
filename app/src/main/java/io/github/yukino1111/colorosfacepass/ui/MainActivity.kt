@@ -1,5 +1,6 @@
 package io.github.yukino1111.colorosfacepass.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,6 +9,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -38,6 +40,7 @@ import io.github.yukino1111.colorosfacepass.BuildConfig
 import io.github.yukino1111.colorosfacepass.R
 import io.github.yukino1111.colorosfacepass.data.AppInfo
 import io.github.yukino1111.colorosfacepass.data.ConfigManager
+import io.github.yukino1111.colorosfacepass.data.FaceHintNotifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +54,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toggleMode: MaterialButtonToggleGroup
     private lateinit var switchHardwareCrypto: MaterialSwitch
     private lateinit var switchLockscreenPay: MaterialSwitch
+    private lateinit var switchFaceHint: MaterialSwitch
+    private lateinit var tvFaceHintStatus: TextView
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var tvCount: TextView
     private lateinit var rvApps: RecyclerView
@@ -84,6 +89,8 @@ class MainActivity : AppCompatActivity() {
         toggleMode = findViewById(R.id.toggle_mode)
         switchHardwareCrypto = findViewById(R.id.switch_hardware_crypto)
         switchLockscreenPay = findViewById(R.id.switch_lockscreen_pay)
+        switchFaceHint = findViewById(R.id.switch_face_hint)
+        tvFaceHintStatus = findViewById(R.id.tv_face_hint_status)
         chipGroupFilter = findViewById(R.id.chip_group_filter)
         tvCount = findViewById(R.id.tv_count)
         rvApps = findViewById(R.id.rv_apps)
@@ -110,6 +117,7 @@ class MainActivity : AppCompatActivity() {
         // Set initial hardware crypto & lockscreen pay toggle states
         switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
         switchLockscreenPay.isChecked = ConfigManager.isLockscreenPayEnabled(this)
+        switchFaceHint.isChecked = ConfigManager.isFaceHintEnabled(this)
 
         // Set initial filter chip
         chipGroupFilter.check(R.id.chip_all)
@@ -170,6 +178,33 @@ class MainActivity : AppCompatActivity() {
             ConfigManager.setLockscreenPayEnabled(this, isChecked)
         }
 
+        switchFaceHint.setOnCheckedChangeListener { _, isChecked ->
+            ConfigManager.setFaceHintEnabled(this, isChecked)
+            if (isChecked) {
+                FaceHintNotifications.ensureChannel(this)
+                if (FaceHintNotifications.blocker(this) == FaceHintNotifications.Blocker.NOTIFICATIONS) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                }
+            }
+            updateFaceHintStatus()
+        }
+
+        tvFaceHintStatus.setOnClickListener {
+            when (FaceHintNotifications.blocker(this)) {
+                FaceHintNotifications.Blocker.NOTIFICATIONS -> {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                }
+
+                FaceHintNotifications.Blocker.LIVE_UPDATES -> {
+                    openLiveUpdateSettings()
+                }
+
+                FaceHintNotifications.Blocker.NONE -> {
+                    Unit
+                }
+            }
+        }
+
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
             val filter =
                 when (checkedIds.firstOrNull()) {
@@ -181,6 +216,53 @@ class MainActivity : AppCompatActivity() {
             adapter.setFilter(filter)
             updateCountText()
             checkEmptyState()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ConfigManager.isFaceHintEnabled(this)) FaceHintNotifications.ensureChannel(this)
+        updateFaceHintStatus()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS) updateFaceHintStatus()
+    }
+
+    /** Shows what the user still has to allow for the Fluid Cloud hint, if anything. */
+    private fun updateFaceHintStatus() {
+        val blocker =
+            if (ConfigManager.isFaceHintEnabled(this)) FaceHintNotifications.blocker(this) else FaceHintNotifications.Blocker.NONE
+        when (blocker) {
+            FaceHintNotifications.Blocker.NONE -> {
+                tvFaceHintStatus.visibility = View.GONE
+            }
+
+            FaceHintNotifications.Blocker.NOTIFICATIONS -> {
+                tvFaceHintStatus.setText(R.string.face_hint_needs_notifications)
+                tvFaceHintStatus.visibility = View.VISIBLE
+            }
+
+            FaceHintNotifications.Blocker.LIVE_UPDATES -> {
+                tvFaceHintStatus.setText(R.string.face_hint_needs_live_updates)
+                tvFaceHintStatus.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun openLiveUpdateSettings() {
+        val promotion =
+            Intent(FaceHintNotifications.PROMOTION_SETTINGS_ACTION).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        val fallback =
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        if (runCatching { startActivity(promotion) }.isFailure) {
+            runCatching { startActivity(fallback) }
         }
     }
 
@@ -341,6 +423,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
                     switchLockscreenPay.isChecked = ConfigManager.isLockscreenPayEnabled(this)
+                    switchFaceHint.isChecked = ConfigManager.isFaceHintEnabled(this)
                     loadApps()
                 } else {
                     Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()
@@ -403,5 +486,9 @@ class MainActivity : AppCompatActivity() {
     ) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    private companion object {
+        const val REQUEST_NOTIFICATIONS = 42
     }
 }
