@@ -8,8 +8,10 @@ import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.module
 import java.lang.reflect.Field
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -46,6 +48,7 @@ object ColorOSFaceFixHook {
         hookAuthenticate(classLoader)
         hookGetAuthenticatorIds(classLoader)
         hookAuthSessionOnSucceeded(classLoader)
+        hookAuthSessionOnRejected(classLoader)
         hookPreAuthCreate(classLoader)
         hookPreAuthInfo(classLoader)
         hookUtils(classLoader)
@@ -439,6 +442,71 @@ object ColorOSFaceFixHook {
             module.log(Log.INFO, TAG, "hooked Utils#isForeground")
         }.onFailure {
             module.log(Log.ERROR, TAG, "failed to hook Utils#isForeground", it)
+        }
+    }
+
+    /**
+     * A legacy FingerprintManager app hears every rejection as a fingerprint failure and may lock itself
+     * after a few. For face rejections in legacy prompts, the prompt still shows "not recognised" and
+     * pauses face as usual, but the app's onAuthenticationFailed is withheld: for that one call the
+     * session's client receiver is swapped for a proxy that drops only onAuthenticationFailed.
+     * AuthSession runs on BiometricService's handler thread, so the swap cannot race.
+     */
+    private fun hookAuthSessionOnRejected(classLoader: ClassLoader) {
+        runCatching {
+            val authSessionClass = Class.forName("com.android.server.biometrics.AuthSession", false, classLoader)
+            val receiverInterface = Class.forName("android.hardware.biometrics.IBiometricServiceReceiver", false, classLoader)
+            val clientReceiverField =
+                authSessionClass.findFieldInHierarchy("mClientReceiver")
+                    ?: throw NoSuchFieldException("AuthSession#mClientReceiver not found")
+            val promptInfoField =
+                authSessionClass.findFieldInHierarchy("mPromptInfo")
+                    ?: throw NoSuchFieldException("AuthSession#mPromptInfo not found")
+            val method =
+                authSessionClass.declaredMethods.firstOrNull {
+                    it.name == "onAuthenticationRejected" &&
+                        it.parameterCount == 1 &&
+                        it.parameterTypes[0] == Int::class.javaPrimitiveType
+                } ?: throw NoSuchMethodException("AuthSession#onAuthenticationRejected(int) not found")
+            method.isAccessible = true
+
+            module.hook(method).intercept { chain ->
+                val session = chain.thisObject ?: return@intercept chain.proceed()
+                val sensorId = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
+                val promptInfo = runCatching { promptInfoField.get(session) }.getOrNull()
+                val pkg = runCatching { authSessionOpPackageField?.get(session) as? String }.getOrNull()
+                val suppress =
+                    promptInfo != null &&
+                        readIsForLegacyFingerprintManager(promptInfo) &&
+                        resolveSessionSensorModality(session, sensorId) == BiometricPolicy.TYPE_FACE &&
+                        pkg != null &&
+                        isPackageAllowed(pkg)
+                if (!suppress) return@intercept chain.proceed()
+
+                val original = clientReceiverField.get(session) ?: return@intercept chain.proceed()
+                val muted =
+                    Proxy.newProxyInstance(classLoader, arrayOf(receiverInterface)) { _, m, args ->
+                        if (m.name == "onAuthenticationFailed") {
+                            null
+                        } else {
+                            try {
+                                m.invoke(original, *(args ?: emptyArray()))
+                            } catch (e: InvocationTargetException) {
+                                throw e.targetException
+                            }
+                        }
+                    }
+                clientReceiverField.set(session, muted)
+                try {
+                    module.log(Log.INFO, TAG, "legacy FingerprintManager prompt: face rejected, not reported to app pkg=$pkg")
+                    chain.proceed()
+                } finally {
+                    clientReceiverField.set(session, original)
+                }
+            }
+            module.log(Log.INFO, TAG, "hooked AuthSession#onAuthenticationRejected")
+        }.onFailure {
+            module.log(Log.ERROR, TAG, "failed to hook AuthSession#onAuthenticationRejected", it)
         }
     }
 
