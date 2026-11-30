@@ -5,6 +5,7 @@ import android.os.Binder
 import android.os.UserManager
 import android.util.Log
 import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
+import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.module
 import java.util.concurrent.ConcurrentHashMap
 
@@ -35,13 +36,30 @@ object MultiAppFaceHook {
             module.hook(hasEnrolled).intercept { chain ->
                 val userId = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
                 val pkg = chain.getArg(1) as? String ?: return@intercept chain.proceed()
-                // Only while a prompt's sensors are checked. getAuthenticatorIds (Keystore) also asks this, and a
-                // face id appearing there for the clone makes its existing keys look invalidated.
+                // Keystore's id list (getAuthenticatorIds) also asks this. A face id appearing there for a clone makes
+                // its existing keys look invalidated, so it is only reported with the clone keys toggle on.
+                if (ColorOSFaceFixHook.isInGetAuthenticatorIds()) {
+                    val listUser = idListUser(userId) ?: return@intercept chain.proceed()
+                    val result = chain.proceed(arrayOf(listUser, pkg))
+                    module.log(Log.INFO, TAG, "clone id list: face enrolment user=$userId -> $listUser enrolled=$result")
+                    return@intercept result
+                }
                 if (!ColorOSFaceFixHook.isCheckingPromptSensors()) return@intercept chain.proceed()
                 val operationId = ColorOSFaceFixHook.currentOperationIdForCreate()
                 val mapped = mappedUser(userId, operationId, pkg) ?: return@intercept chain.proceed()
                 val result = chain.proceed(arrayOf(mapped, pkg))
                 module.log(Log.INFO, TAG, "clone face enrolment pkg=$pkg user=$userId -> $mapped enrolled=$result")
+                result
+            }
+
+            val authenticatorId =
+                authenticator.getDeclaredMethod("getAuthenticatorId", int).apply { isAccessible = true }
+            module.hook(authenticatorId).intercept { chain ->
+                if (!ColorOSFaceFixHook.isInGetAuthenticatorIds()) return@intercept chain.proceed()
+                val userId = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
+                val listUser = idListUser(userId) ?: return@intercept chain.proceed()
+                val result = chain.proceed(arrayOf(listUser))
+                module.log(Log.INFO, TAG, "clone id list: face authenticatorId user=$userId -> $listUser")
                 result
             }
 
@@ -80,8 +98,25 @@ object MultiAppFaceHook {
     ): Int? {
         if (userId == BiometricPolicy.USER_SYSTEM || pkg == "android") return null
         val parent = cloneParentOf(userId) ?: return null
-        return BiometricPolicy.faceUserForCloneRequest(userId, parent, operationId, ColorOSFaceFixHook.isPackageAllowed(pkg))
+        return BiometricPolicy.faceUserForCloneRequest(
+            userId,
+            parent,
+            operationId,
+            ColorOSFaceFixHook.isPackageAllowed(pkg),
+            cloneKeysEnabled = operationId != 0L && cloneKeysEnabled(),
+        )
     }
+
+    /** The user whose face to report in a clone's Keystore id list, or null (toggle off / not a clone). */
+    private fun idListUser(userId: Int): Int? {
+        if (userId == BiometricPolicy.USER_SYSTEM) return null
+        val parent = cloneParentOf(userId) ?: return null
+        return BiometricPolicy.faceUserForCloneIdList(userId, parent, cloneKeysEnabled())
+    }
+
+    /** clone_face_keys only counts with hardware_crypto on: face tokens are only promoted for keys then. */
+    private fun cloneKeysEnabled(): Boolean =
+        ColorOSFaceFixHook.isHardwareCryptoOn() && ConfigClient.isCloneFaceKeysEnabled(systemContext())
 
     /** userId -> parent user if it is an app clone, else -1. Clone ids are stable, so lookups are cached. */
     private val cloneParents = ConcurrentHashMap<Int, Int>()

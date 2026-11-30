@@ -16,6 +16,7 @@ import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
@@ -28,6 +29,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
@@ -57,6 +59,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchFaceHint: MaterialSwitch
     private lateinit var tvFaceHintStatus: TextView
     private lateinit var btnAllowLiveUpdates: MaterialButton
+    private lateinit var switchCloneFaceKeys: MaterialSwitch
+    private lateinit var bottomNav: BottomNavigationView
+    private lateinit var appsHeader: View
+    private lateinit var pageApps: View
+    private lateinit var pageSettings: View
+
+    /** Switches currently being changed from code, so their listeners do not react. */
+    private val switchesUpdatedByCode = mutableSetOf<MaterialSwitch>()
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var tvCount: TextView
     private lateinit var rvApps: RecyclerView
@@ -75,7 +85,32 @@ class MainActivity : AppCompatActivity() {
         initViews()
         applyEdgeToEdgeInsets()
         setupListeners()
+        setupBottomNav(savedInstanceState?.getInt(STATE_TAB) ?: R.id.nav_apps)
         loadApps()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_TAB, bottomNav.selectedItemId)
+    }
+
+    private fun setupBottomNav(initialTab: Int) {
+        bottomNav.setOnItemSelectedListener { item ->
+            showTab(item.itemId)
+            true
+        }
+        bottomNav.selectedItemId = initialTab
+        showTab(initialTab)
+    }
+
+    /** Apps tab: search, mode, filters and the app list. Settings tab: the feature toggles. */
+    private fun showTab(tabId: Int) {
+        val apps = tabId != R.id.nav_settings
+        appsHeader.visibility = if (apps) View.VISIBLE else View.GONE
+        pageApps.visibility = if (apps) View.VISIBLE else View.GONE
+        pageSettings.visibility = if (apps) View.GONE else View.VISIBLE
+        appBar.setExpanded(true, false)
+        invalidateOptionsMenu()
     }
 
     private fun initViews() {
@@ -93,6 +128,11 @@ class MainActivity : AppCompatActivity() {
         switchFaceHint = findViewById(R.id.switch_face_hint)
         tvFaceHintStatus = findViewById(R.id.tv_face_hint_status)
         btnAllowLiveUpdates = findViewById(R.id.btn_allow_live_updates)
+        switchCloneFaceKeys = findViewById(R.id.switch_clone_face_keys)
+        bottomNav = findViewById(R.id.bottom_nav)
+        appsHeader = findViewById(R.id.apps_header)
+        pageApps = findViewById(R.id.page_apps)
+        pageSettings = findViewById(R.id.page_settings)
         chipGroupFilter = findViewById(R.id.chip_group_filter)
         tvCount = findViewById(R.id.tv_count)
         rvApps = findViewById(R.id.rv_apps)
@@ -120,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
         switchLockscreenPay.isChecked = ConfigManager.isLockscreenPayEnabled(this)
         switchFaceHint.isChecked = ConfigManager.isFaceHintEnabled(this)
+        refreshCloneFaceKeysSwitch()
 
         // Set initial filter chip
         chipGroupFilter.check(R.id.chip_all)
@@ -131,9 +172,11 @@ class MainActivity : AppCompatActivity() {
         val baseAppBarRight = appBar.paddingRight
         val baseListLeft = rvApps.paddingLeft
         val baseListRight = rvApps.paddingRight
-        val baseListBottom = rvApps.paddingBottom
+        val baseSettingsLeft = pageSettings.paddingLeft
+        val baseSettingsRight = pageSettings.paddingRight
 
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root_coordinator)) { _, insets ->
+        // The bottom navigation bar sits below the content and takes the bottom inset itself.
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root_container)) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             appBar.updatePadding(
                 left = baseAppBarLeft + bars.left,
@@ -143,7 +186,10 @@ class MainActivity : AppCompatActivity() {
             rvApps.updatePadding(
                 left = baseListLeft + bars.left,
                 right = baseListRight + bars.right,
-                bottom = baseListBottom + bars.bottom,
+            )
+            pageSettings.updatePadding(
+                left = baseSettingsLeft + bars.left,
+                right = baseSettingsRight + bars.right,
             )
             insets
         }
@@ -172,9 +218,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        switchHardwareCrypto.setOnCheckedChangeListener { _, isChecked ->
-            ConfigManager.setHardwareCryptoEnabled(this, isChecked)
-        }
+        bindConfirmedSwitch(
+            switchHardwareCrypto,
+            R.string.hardware_crypto_warning_title,
+            R.string.hardware_crypto_warning,
+            isOn = { ConfigManager.isHardwareCryptoEnabled(this) },
+            setOn = { ConfigManager.setHardwareCryptoEnabled(this, it) },
+            afterChange = { refreshCloneFaceKeysSwitch() },
+        )
 
         switchLockscreenPay.setOnCheckedChangeListener { _, isChecked ->
             ConfigManager.setLockscreenPayEnabled(this, isChecked)
@@ -208,6 +259,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnAllowLiveUpdates.setOnClickListener { allowLiveUpdates() }
+
+        bindConfirmedSwitch(
+            switchCloneFaceKeys,
+            R.string.clone_face_keys_warning_title,
+            R.string.clone_face_keys_warning,
+            isOn = { ConfigManager.isCloneFaceKeysEnabled(this) },
+            setOn = { ConfigManager.setCloneFaceKeysEnabled(this, it) },
+        )
 
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
             val filter =
@@ -280,6 +339,53 @@ class MainActivity : AppCompatActivity() {
             }
             updateFaceHintStatus()
         }, 600)
+    }
+
+    /** Mirrors the saved state; only usable while Hardware Keystore Face Unlock is on. */
+    private fun refreshCloneFaceKeysSwitch() {
+        setSwitchByCode(switchCloneFaceKeys, ConfigManager.isCloneFaceKeysEnabled(this))
+        switchCloneFaceKeys.isEnabled = ConfigManager.isHardwareCryptoEnabled(this)
+    }
+
+    private fun setSwitchByCode(
+        switch: MaterialSwitch,
+        checked: Boolean,
+    ) {
+        switchesUpdatedByCode += switch
+        switch.isChecked = checked
+        switchesUpdatedByCode -= switch
+    }
+
+    /**
+     * For settings whose turning on adds face to a biometric id list: apps that already protect a key with
+     * fingerprint then see a "new biometric" and make the user set up biometric login again, once. Turning on
+     * asks first; turning off removes an id, which never invalidates keys, so it applies right away.
+     */
+    private fun bindConfirmedSwitch(
+        switch: MaterialSwitch,
+        @StringRes title: Int,
+        @StringRes message: Int,
+        isOn: () -> Boolean,
+        setOn: (Boolean) -> Unit,
+        afterChange: () -> Unit = {},
+    ) {
+        switch.setOnCheckedChangeListener { _, isChecked ->
+            if (switch in switchesUpdatedByCode) return@setOnCheckedChangeListener
+            if (!isChecked) {
+                setOn(false)
+                afterChange()
+                return@setOnCheckedChangeListener
+            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(R.string.confirm_turn_on) { _, _ -> setOn(true) }
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .setOnDismissListener {
+                    setSwitchByCode(switch, isOn())
+                    afterChange()
+                }.show()
+        }
     }
 
     private fun openLiveUpdateSettings() {
@@ -379,6 +485,13 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        val apps = !::bottomNav.isInitialized || bottomNav.selectedItemId != R.id.nav_settings
+        menu.findItem(R.id.action_select_all)?.isVisible = apps
+        menu.findItem(R.id.action_deselect_all)?.isVisible = apps
+        return super.onPrepareOptionsMenu(menu)
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_select_all -> {
@@ -447,9 +560,10 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         toggleMode.check(R.id.btn_whitelist)
                     }
-                    switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
+                    setSwitchByCode(switchHardwareCrypto, ConfigManager.isHardwareCryptoEnabled(this))
                     switchLockscreenPay.isChecked = ConfigManager.isLockscreenPayEnabled(this)
                     switchFaceHint.isChecked = ConfigManager.isFaceHintEnabled(this)
+                    refreshCloneFaceKeysSwitch()
                     loadApps()
                 } else {
                     Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()
@@ -516,5 +630,6 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val REQUEST_NOTIFICATIONS = 42
+        const val STATE_TAB = "tab"
     }
 }

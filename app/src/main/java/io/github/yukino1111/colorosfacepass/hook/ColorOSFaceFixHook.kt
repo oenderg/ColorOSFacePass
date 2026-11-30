@@ -24,6 +24,11 @@ object ColorOSFaceFixHook {
     /** The operation id of the request whose PreAuthInfo is being created on this thread (0 if none). */
     internal fun currentOperationIdForCreate(): Long = currentOperationId.get() ?: 0L
 
+    /** True while BiometricService builds Keystore's biometric id list (only when hardware_crypto is on). */
+    internal fun isInGetAuthenticatorIds(): Boolean = inGetAuthenticatorIds.get() == true
+
+    internal fun isHardwareCryptoOn(): Boolean = isHardwareCryptoEnabled()
+
     /**
      * True only while a prompt's PreAuthInfo is created, and never inside getAuthenticatorIds (Keystore's list of
      * biometric ids for a user, which must not change or existing keys are reported as invalidated).

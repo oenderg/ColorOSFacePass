@@ -15,6 +15,7 @@ object ConfigManager {
     const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
     const val KEY_LOCKSCREEN_PAY = "lockscreen_pay"
     const val KEY_FACE_HINT = "face_hint"
+    const val KEY_CLONE_FACE_KEYS = "clone_face_keys"
 
     const val MODE_WHITELIST = "whitelist"
     const val MODE_BLACKLIST = "blacklist"
@@ -55,110 +56,96 @@ object ConfigManager {
 
     fun getPackages(context: Context): Set<String> = getLocalPrefs(context).getStringSet(KEY_PACKAGES, emptySet()) ?: emptySet()
 
-    fun isHardwareCryptoEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_HARDWARE_CRYPTO, false)
+    /** Every on/off setting, all default off. Adding one here covers local + remote prefs and export/import. */
+    private val FLAG_KEYS = listOf(KEY_HARDWARE_CRYPTO, KEY_LOCKSCREEN_PAY, KEY_FACE_HINT, KEY_CLONE_FACE_KEYS)
+
+    private fun getFlag(
+        context: Context,
+        key: String,
+    ): Boolean = getLocalPrefs(context).getBoolean(key, false)
+
+    private fun currentFlags(context: Context): Map<String, Boolean> = FLAG_KEYS.associateWith { getFlag(context, it) }
+
+    private fun setFlag(
+        context: Context,
+        key: String,
+        enabled: Boolean,
+    ) {
+        persistConfig(context, getMode(context), getPackages(context), currentFlags(context) + (key to enabled))
+    }
+
+    fun isHardwareCryptoEnabled(context: Context): Boolean = getFlag(context, KEY_HARDWARE_CRYPTO)
 
     fun setHardwareCryptoEnabled(
         context: Context,
         enabled: Boolean,
-    ) {
-        persistConfig(context, getMode(context), getPackages(context), enabled, isLockscreenPayEnabled(context), isFaceHintEnabled(context))
-    }
+    ) = setFlag(context, KEY_HARDWARE_CRYPTO, enabled)
 
-    fun isLockscreenPayEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_LOCKSCREEN_PAY, false)
+    fun isLockscreenPayEnabled(context: Context): Boolean = getFlag(context, KEY_LOCKSCREEN_PAY)
 
     fun setLockscreenPayEnabled(
         context: Context,
         enabled: Boolean,
-    ) {
-        persistConfig(
-            context,
-            getMode(context),
-            getPackages(context),
-            isHardwareCryptoEnabled(context),
-            enabled,
-            isFaceHintEnabled(context),
-        )
-    }
+    ) = setFlag(context, KEY_LOCKSCREEN_PAY, enabled)
 
-    fun isFaceHintEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_FACE_HINT, false)
+    fun isFaceHintEnabled(context: Context): Boolean = getFlag(context, KEY_FACE_HINT)
 
     fun setFaceHintEnabled(
         context: Context,
         enabled: Boolean,
-    ) {
-        persistConfig(
-            context,
-            getMode(context),
-            getPackages(context),
-            isHardwareCryptoEnabled(context),
-            isLockscreenPayEnabled(context),
-            enabled,
-        )
-    }
+    ) = setFlag(context, KEY_FACE_HINT, enabled)
+
+    fun isCloneFaceKeysEnabled(context: Context): Boolean = getFlag(context, KEY_CLONE_FACE_KEYS)
+
+    fun setCloneFaceKeysEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) = setFlag(context, KEY_CLONE_FACE_KEYS, enabled)
 
     fun saveConfig(
         context: Context,
         mode: String,
         packages: Set<String>,
     ) {
-        persistConfig(
-            context,
-            mode,
-            packages,
-            isHardwareCryptoEnabled(context),
-            isLockscreenPayEnabled(context),
-            isFaceHintEnabled(context),
-        )
+        persistConfig(context, mode, packages, currentFlags(context))
     }
 
     private fun persistConfig(
         context: Context,
         mode: String,
         packages: Set<String>,
-        hardwareCrypto: Boolean,
-        lockscreenPay: Boolean,
-        faceHint: Boolean,
+        flags: Map<String, Boolean>,
     ) {
-        getLocalPrefs(context)
-            .edit()
-            .putString(KEY_MODE, mode)
-            .putStringSet(KEY_PACKAGES, packages)
-            .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
-            .putBoolean(KEY_LOCKSCREEN_PAY, lockscreenPay)
-            .putBoolean(KEY_FACE_HINT, faceHint)
-            .apply()
+        val editor =
+            getLocalPrefs(context)
+                .edit()
+                .putString(KEY_MODE, mode)
+                .putStringSet(KEY_PACKAGES, packages)
+        flags.forEach { (key, value) -> editor.putBoolean(key, value) }
+        editor.apply()
 
-        syncValuesToRemote(mode, packages, hardwareCrypto, lockscreenPay, faceHint)
+        syncValuesToRemote(mode, packages, flags)
     }
 
     private fun syncToRemote(context: Context) {
-        syncValuesToRemote(
-            mode = getMode(context),
-            packages = getPackages(context),
-            hardwareCrypto = isHardwareCryptoEnabled(context),
-            lockscreenPay = isLockscreenPayEnabled(context),
-            faceHint = isFaceHintEnabled(context),
-        )
+        syncValuesToRemote(getMode(context), getPackages(context), currentFlags(context))
     }
 
     private fun syncValuesToRemote(
         mode: String,
         packages: Set<String>,
-        hardwareCrypto: Boolean,
-        lockscreenPay: Boolean,
-        faceHint: Boolean,
+        flags: Map<String, Boolean>,
     ) {
         runCatching {
             xposedService?.let { service ->
-                service
-                    .getRemotePreferences(PREFS_NAME)
-                    .edit()
-                    .putString(KEY_MODE, mode)
-                    .putStringSet(KEY_PACKAGES, packages)
-                    .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
-                    .putBoolean(KEY_LOCKSCREEN_PAY, lockscreenPay)
-                    .putBoolean(KEY_FACE_HINT, faceHint)
-                    .commit()
+                val editor =
+                    service
+                        .getRemotePreferences(PREFS_NAME)
+                        .edit()
+                        .putString(KEY_MODE, mode)
+                        .putStringSet(KEY_PACKAGES, packages)
+                flags.forEach { (key, value) -> editor.putBoolean(key, value) }
+                editor.commit()
             }
         }.onFailure {
             Log.w(TAG, "Error writing to remote preferences: ${it.message}")
@@ -171,9 +158,7 @@ object ConfigManager {
         val array = JSONArray()
         getPackages(context).forEach { array.put(it) }
         root.put(KEY_PACKAGES, array)
-        root.put(KEY_HARDWARE_CRYPTO, isHardwareCryptoEnabled(context))
-        root.put(KEY_LOCKSCREEN_PAY, isLockscreenPayEnabled(context))
-        root.put(KEY_FACE_HINT, isFaceHintEnabled(context))
+        currentFlags(context).forEach { (key, value) -> root.put(key, value) }
         return root.toString(2)
     }
 
@@ -189,25 +174,12 @@ object ConfigManager {
             for (i in 0 until jsonArray.length()) {
                 packages.add(jsonArray.getString(i))
             }
-            val hardwareCrypto =
-                if (root.has(KEY_HARDWARE_CRYPTO)) {
-                    root.optBoolean(KEY_HARDWARE_CRYPTO, false)
-                } else {
-                    isHardwareCryptoEnabled(context)
+            // Keys missing from the JSON keep their current value.
+            val flags =
+                FLAG_KEYS.associateWith { key ->
+                    if (root.has(key)) root.optBoolean(key, false) else getFlag(context, key)
                 }
-            val lockscreenPay =
-                if (root.has(KEY_LOCKSCREEN_PAY)) {
-                    root.optBoolean(KEY_LOCKSCREEN_PAY, false)
-                } else {
-                    isLockscreenPayEnabled(context)
-                }
-            val faceHint =
-                if (root.has(KEY_FACE_HINT)) {
-                    root.optBoolean(KEY_FACE_HINT, false)
-                } else {
-                    isFaceHintEnabled(context)
-                }
-            persistConfig(context, mode, packages, hardwareCrypto, lockscreenPay, faceHint)
+            persistConfig(context, mode, packages, flags)
             true
         }.getOrDefault(false)
 }

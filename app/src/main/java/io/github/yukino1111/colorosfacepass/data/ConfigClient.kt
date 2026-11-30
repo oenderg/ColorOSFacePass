@@ -37,6 +37,10 @@ object ConfigClient {
     var cachedFaceHint: Boolean = false
         private set
 
+    @Volatile
+    var cachedCloneFaceKeys: Boolean = false
+        private set
+
     fun refresh(context: Context? = null) {
         val now = SystemClock.uptimeMillis()
         if (now - lastFetchTime < TTL_MS && lastFetchTime != 0L) {
@@ -56,6 +60,7 @@ object ConfigClient {
                     cachedHardwareCrypto = bundle.getBoolean(ConfigProvider.KEY_HARDWARE_CRYPTO, false)
                     cachedLockscreenPay = bundle.getBoolean(ConfigProvider.KEY_LOCKSCREEN_PAY, false)
                     cachedFaceHint = bundle.getBoolean(ConfigProvider.KEY_FACE_HINT, false)
+                    cachedCloneFaceKeys = bundle.getBoolean(ConfigProvider.KEY_CLONE_FACE_KEYS, false)
                     lastFetchTime = now
                     hasLoadedValidConfig = true
                     fetched = true
@@ -63,7 +68,7 @@ object ConfigClient {
                         module.log(
                             Log.INFO,
                             TAG,
-                            "ConfigClient refreshed via ContentProvider: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, lockPay=$cachedLockscreenPay, faceHint=$cachedFaceHint",
+                            "ConfigClient refreshed via ContentProvider: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, lockPay=$cachedLockscreenPay, faceHint=$cachedFaceHint, cloneKeys=$cachedCloneFaceKeys",
                         )
                     }
                 }
@@ -84,6 +89,7 @@ object ConfigClient {
                     cachedHardwareCrypto = prefs.getBoolean(ConfigManager.KEY_HARDWARE_CRYPTO, false)
                     cachedLockscreenPay = prefs.getBoolean(ConfigManager.KEY_LOCKSCREEN_PAY, false)
                     cachedFaceHint = prefs.getBoolean(ConfigManager.KEY_FACE_HINT, false)
+                    cachedCloneFaceKeys = prefs.getBoolean(ConfigManager.KEY_CLONE_FACE_KEYS, false)
                     lastFetchTime = now
                     hasLoadedValidConfig = true
                     fetched = true
@@ -91,7 +97,7 @@ object ConfigClient {
                         module.log(
                             Log.INFO,
                             TAG,
-                            "ConfigClient refreshed via remotePrefs: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, lockPay=$cachedLockscreenPay, faceHint=$cachedFaceHint, pkgs=$cachedPackages",
+                            "ConfigClient refreshed via remotePrefs: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, lockPay=$cachedLockscreenPay, faceHint=$cachedFaceHint, cloneKeys=$cachedCloneFaceKeys, pkgs=$cachedPackages",
                         )
                     }
                 } else {
@@ -154,5 +160,13 @@ object ConfigClient {
             return false
         }
         return cachedFaceHint
+    }
+
+    fun isCloneFaceKeysEnabled(context: Context?): Boolean {
+        refresh(context)
+        if (!hasLoadedValidConfig) {
+            return false
+        }
+        return cachedCloneFaceKeys
     }
 }

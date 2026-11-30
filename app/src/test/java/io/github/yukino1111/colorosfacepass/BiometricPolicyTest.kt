@@ -171,4 +171,15 @@ class BiometricPolicyTest {
         assertNull(BiometricPolicy.faceUserForCloneRequest(10, cloneParent = null, operationId = 0L, packageAllowed = true))
         assertNull(BiometricPolicy.faceUserForCloneRequest(5, cloneParent = 5, operationId = 0L, packageAllowed = true))
     }
+
+    @Test
+    fun `clone key-bound requests and id lists need the clone keys toggle`() {
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, 0, operationId = 42L, packageAllowed = true, cloneKeysEnabled = false))
+        assertEquals(0, BiometricPolicy.faceUserForCloneRequest(999, 0, operationId = 42L, packageAllowed = true, cloneKeysEnabled = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, 0, operationId = 42L, packageAllowed = false, cloneKeysEnabled = true))
+
+        assertNull(BiometricPolicy.faceUserForCloneIdList(999, cloneParent = 0, cloneKeysEnabled = false))
+        assertEquals(0, BiometricPolicy.faceUserForCloneIdList(998, cloneParent = 0, cloneKeysEnabled = true))
+        assertNull(BiometricPolicy.faceUserForCloneIdList(0, cloneParent = null, cloneKeysEnabled = true))
+    }
 }
