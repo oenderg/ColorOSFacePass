@@ -17,8 +17,8 @@ android {
         minSdk = 29
         targetSdk = 36
 
-        versionCode = ciVersionCode ?: 3
-        versionName = "1.1.0$ciVersionNameSuffix"
+        versionCode = ciVersionCode ?: 4
+        versionName = "1.1.1$ciVersionNameSuffix"
     }
 
     androidResources {
