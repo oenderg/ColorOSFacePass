@@ -11,12 +11,14 @@ android {
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
+        val ciVersionCode = providers.gradleProperty("VERSION_CODE_OVERRIDE").orNull?.toIntOrNull()
+        val ciVersionNameSuffix = providers.gradleProperty("VERSION_NAME_SUFFIX").orNull.orEmpty()
         applicationId = "io.github.yukino1111.colorosfacepass"
         minSdk = 29
         targetSdk = 36
 
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = ciVersionCode ?: 3
+        versionName = "1.1.0$ciVersionNameSuffix"
     }
 
     androidResources {
@@ -178,4 +180,5 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    testImplementation(libs.junit)
 }

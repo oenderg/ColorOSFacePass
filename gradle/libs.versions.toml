@@ -3,6 +3,7 @@ agp = "9.3.2"
 kotlin = "2.3.10"
 ktlint = "14.2.0"
 xposed = "102.0.0"
+junit = "4.13.2"
 
 [plugins]
 agp-app = { id = "com.android.application", version.ref = "agp" }
@@ -10,3 +11,4 @@ ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
 
 [libraries]
 libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "xposed" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
