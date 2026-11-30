@@ -14,6 +14,20 @@ internal fun Class<*>.findFieldInHierarchy(name: String): Field? {
     return null
 }
 
+internal fun Class<*>.findMethodInHierarchy(
+    name: String,
+    vararg parameterTypes: Class<*>,
+): Method? {
+    var current: Class<*>? = this
+    while (current != null) {
+        runCatching { current.getDeclaredMethod(name, *parameterTypes) }
+            .getOrNull()
+            ?.let { return it.apply { isAccessible = true } }
+        current = current.superclass
+    }
+    return null
+}
+
 internal fun Class<*>.fieldByBaseName(base: String): Field? {
     val field =
         declaredFields.firstOrNull { it.name == base }

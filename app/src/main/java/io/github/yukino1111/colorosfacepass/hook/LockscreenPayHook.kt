@@ -8,35 +8,32 @@ import android.os.SystemClock
 import android.os.UserHandle
 import android.util.Log
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
+import io.github.yukino1111.colorosfacepass.data.LockscreenPayPolicy
 import io.github.yukino1111.colorosfacepass.module
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+/**
+ * Opt-in (`lockscreen_pay`, default off): after a lockscreen face unlock, lets NFC tap-to-pay work
+ * without swiping up. Pure `system_server` hook.
+ *
+ * - `AuthenticationClient#onAuthenticated`: on a successful keyguard (non-BiometricPrompt) face unlock,
+ *   opens a short window and sends a targeted `ACTION_USER_PRESENT` to NFC and GMS.
+ * - `WindowManagerService#isKeyguardLocked`: during that window, reports `false` only to NFC, Google's
+ *   payment packages and allowed HCE payment apps (see [LockscreenPayPolicy.shouldReportUnlocked]).
+ * - The window closes on screen off, `lockNow`, normal keyguard dismissal, or after 3 minutes.
+ */
 object LockscreenPayHook {
     private const val TAG = "LockscreenPayHook"
 
-    private const val NFC_UID = 1027
-    private const val FIRST_APP_UID = 10_000
-    private const val PER_USER_RANGE = 100_000
-    private const val MAX_LOCKSCREEN_UNLOCK_MS = 180_000L
-
-    private val TARGET_BROADCAST_PACKAGES =
-        listOf(
-            "com.android.nfc",
-            "com.google.android.gms",
-        )
-
-    private val ALWAYS_ALLOWED_PACKAGES =
-        setOf(
-            "com.android.nfc",
-            "com.google.android.gms",
-            "com.google.android.apps.walletnfcrel",
-        )
-
     private val faceUnlockedOnLockscreen = AtomicBoolean(false)
     private val faceUnlockElapsedMs = AtomicLong(0L)
+
+    /** Per-window cache of the decision for each calling UID; `isKeyguardLocked` is called very often. */
+    private val decisionByUid = ConcurrentHashMap<Int, Boolean>()
 
     @Volatile
     private var authSuccessField: Field? = null
@@ -54,10 +51,20 @@ object LockscreenPayHook {
     private var wmsContextField: Field? = null
 
     fun hook(classLoader: ClassLoader) {
-        faceUnlockedOnLockscreen.set(false)
-        faceUnlockElapsedMs.set(0L)
+        closeWindow()
         hookAuthenticationClient(classLoader)
         hookWindowManagerService(classLoader)
+    }
+
+    private fun openWindow() {
+        decisionByUid.clear()
+        faceUnlockElapsedMs.set(SystemClock.elapsedRealtime())
+        faceUnlockedOnLockscreen.set(true)
+    }
+
+    private fun closeWindow() {
+        faceUnlockedOnLockscreen.set(false)
+        decisionByUid.clear()
     }
 
     private fun hookAuthenticationClient(classLoader: ClassLoader) {
@@ -85,11 +92,8 @@ object LockscreenPayHook {
                 }
 
                 runCatching {
-                    val isBp = invokeIsBiometricPrompt(client)
-                    if (isBp) return@intercept result
-
-                    val authSuccess = readAuthSuccess(client)
-                    if (!authSuccess) return@intercept result
+                    if (invokeIsBiometricPrompt(client)) return@intercept result
+                    if (!readAuthSuccess(client)) return@intercept result
 
                     val context = invokeGetContext(client) ?: return@intercept result
                     if (!ConfigClient.isLockscreenPayEnabled(context)) {
@@ -97,9 +101,7 @@ object LockscreenPayHook {
                     }
 
                     val targetUserId = invokeGetTargetUserId(client)
-                    faceUnlockedOnLockscreen.set(true)
-                    faceUnlockElapsedMs.set(SystemClock.elapsedRealtime())
-
+                    openWindow()
                     sendTargetedUserPresent(context, targetUserId)
                     module.log(
                         Log.INFO,
@@ -136,12 +138,12 @@ object LockscreenPayHook {
 
                 if (!locked) {
                     // Keyguard was dismissed normally (user swiped up).
-                    faceUnlockedOnLockscreen.set(false)
+                    closeWindow()
                     return@intercept false
                 }
 
-                if (SystemClock.elapsedRealtime() - faceUnlockElapsedMs.get() > MAX_LOCKSCREEN_UNLOCK_MS) {
-                    faceUnlockedOnLockscreen.set(false)
+                if (LockscreenPayPolicy.isWindowExpired(SystemClock.elapsedRealtime(), faceUnlockElapsedMs.get())) {
+                    closeWindow()
                     return@intercept true
                 }
 
@@ -150,7 +152,7 @@ object LockscreenPayHook {
 
                 val powerManager = context.getSystemService(PowerManager::class.java)
                 if (powerManager != null && !powerManager.isInteractive) {
-                    faceUnlockedOnLockscreen.set(false)
+                    closeWindow()
                     return@intercept true
                 }
 
@@ -159,11 +161,7 @@ object LockscreenPayHook {
                 }
 
                 val callingUid = Binder.getCallingUid()
-                if (isSpoofTargetUid(context, callingUid)) {
-                    return@intercept false
-                }
-
-                true
+                !decisionByUid.getOrPut(callingUid) { decideForUid(context, callingUid) }
             }
             module.log(Log.INFO, TAG, "hooked WindowManagerService#isKeyguardLocked")
 
@@ -172,7 +170,7 @@ object LockscreenPayHook {
                 .forEach { lockNowMethod ->
                     lockNowMethod.isAccessible = true
                     module.hook(lockNowMethod).intercept { chain ->
-                        faceUnlockedOnLockscreen.set(false)
+                        closeWindow()
                         chain.proceed()
                     }
                 }
@@ -181,21 +179,48 @@ object LockscreenPayHook {
         }
     }
 
-    private fun isSpoofTargetUid(
+    private fun decideForUid(
         context: Context,
         callingUid: Int,
     ): Boolean {
-        val appId = callingUid % PER_USER_RANGE
-        if (appId == NFC_UID) return true
-        if (appId < FIRST_APP_UID) return false
-
         val ident = Binder.clearCallingIdentity()
         return try {
-            val packages = context.packageManager.getPackagesForUid(callingUid) ?: return false
-            packages.any { pkg ->
-                pkg in ALWAYS_ALLOWED_PACKAGES || ConfigClient.isAllowed(context, pkg)
+            val appId = LockscreenPayPolicy.appIdOf(callingUid)
+            val packages =
+                if (appId >= LockscreenPayPolicy.FIRST_APP_UID) {
+                    context.packageManager
+                        .getPackagesForUid(callingUid)
+                        ?.toList()
+                        .orEmpty()
+                } else {
+                    emptyList()
+                }
+            // Context#createContextAsUser is a @SystemApi, so it is called reflectively.
+            val userPm =
+                runCatching {
+                    val userContext =
+                        Context::class.java
+                            .getMethod("createContextAsUser", UserHandle::class.java, Int::class.javaPrimitiveType)
+                            .invoke(context, UserHandle.getUserHandleForUid(callingUid), 0) as Context
+                    userContext.packageManager
+                }.getOrDefault(context.packageManager)
+
+            val unlocked =
+                LockscreenPayPolicy.shouldReportUnlocked(
+                    callingUid = callingUid,
+                    packages = packages,
+                    isPackageAllowed = { ConfigClient.isAllowed(context, it) },
+                    hasHostApduService = { pkg ->
+                        val intent = Intent(LockscreenPayPolicy.HOST_APDU_SERVICE_ACTION).setPackage(pkg)
+                        userPm.queryIntentServices(intent, 0).isNotEmpty()
+                    },
+                )
+            if (unlocked) {
+                module.log(Log.INFO, TAG, "reporting keyguard unlocked to uid=$callingUid pkgs=$packages")
             }
-        } catch (_: Throwable) {
+            unlocked
+        } catch (t: Throwable) {
+            module.log(Log.WARN, TAG, "decideForUid($callingUid) failed: ${t.message}")
             false
         } finally {
             Binder.restoreCallingIdentity(ident)
@@ -206,7 +231,7 @@ object LockscreenPayHook {
         context: Context,
         userId: Int,
     ) {
-        val userHandle = UserHandle.getUserHandleForUid(userId * PER_USER_RANGE)
+        val userHandle = UserHandle.getUserHandleForUid(LockscreenPayPolicy.firstUidOfUser(userId))
         val ident = Binder.clearCallingIdentity()
         try {
             val sendBroadcastAsUser =
@@ -215,7 +240,7 @@ object LockscreenPayHook {
                     Intent::class.java,
                     UserHandle::class.java,
                 )
-            for (pkg in TARGET_BROADCAST_PACKAGES) {
+            for (pkg in LockscreenPayPolicy.USER_PRESENT_TARGET_PACKAGES) {
                 val intent =
                     Intent(Intent.ACTION_USER_PRESENT)
                         .setPackage(pkg)
@@ -231,71 +256,44 @@ object LockscreenPayHook {
         }
     }
 
+    // If isBiometricPrompt cannot be resolved, fail closed: treat it as a BiometricPrompt (no window).
     private fun invokeIsBiometricPrompt(client: Any): Boolean {
         val method =
-            isBiometricPromptMethod ?: findMethod(client.javaClass, "isBiometricPrompt")?.also {
-                isBiometricPromptMethod = it
-            } ?: return true
+            isBiometricPromptMethod
+                ?: client.javaClass.findMethodInHierarchy("isBiometricPrompt")?.also { isBiometricPromptMethod = it }
+                ?: return true
         return method.invoke(client) as? Boolean ?: true
     }
 
     private fun readAuthSuccess(client: Any): Boolean {
         val field =
-            authSuccessField ?: findField(client.javaClass, "mAuthSuccess")?.also {
-                authSuccessField = it
-            } ?: return true
+            authSuccessField
+                ?: client.javaClass.findFieldInHierarchy("mAuthSuccess")?.also { authSuccessField = it }
+                ?: return true
         return field.getBoolean(client)
     }
 
     private fun invokeGetContext(client: Any): Context? {
         val method =
-            getContextMethod ?: findMethod(client.javaClass, "getContext")?.also {
-                getContextMethod = it
-            } ?: return null
+            getContextMethod
+                ?: client.javaClass.findMethodInHierarchy("getContext")?.also { getContextMethod = it }
+                ?: return null
         return method.invoke(client) as? Context
     }
 
     private fun invokeGetTargetUserId(client: Any): Int {
         val method =
-            getTargetUserIdMethod ?: findMethod(client.javaClass, "getTargetUserId")?.also {
-                getTargetUserIdMethod = it
-            } ?: return 0
+            getTargetUserIdMethod
+                ?: client.javaClass.findMethodInHierarchy("getTargetUserId")?.also { getTargetUserIdMethod = it }
+                ?: return 0
         return method.invoke(client) as? Int ?: 0
     }
 
     private fun readWmsContext(wms: Any): Context? {
         val field =
-            wmsContextField ?: findField(wms.javaClass, "mContext")?.also {
-                wmsContextField = it
-            } ?: return null
+            wmsContextField
+                ?: wms.javaClass.findFieldInHierarchy("mContext")?.also { wmsContextField = it }
+                ?: return null
         return field.get(wms) as? Context
-    }
-
-    private fun findField(
-        clazz: Class<*>,
-        name: String,
-    ): Field? {
-        var current: Class<*>? = clazz
-        while (current != null && current != Any::class.java) {
-            runCatching {
-                return current.getDeclaredField(name).apply { isAccessible = true }
-            }
-            current = current.superclass
-        }
-        return null
-    }
-
-    private fun findMethod(
-        clazz: Class<*>,
-        name: String,
-    ): Method? {
-        var current: Class<*>? = clazz
-        while (current != null && current != Any::class.java) {
-            runCatching {
-                return current.getDeclaredMethod(name).apply { isAccessible = true }
-            }
-            current = current.superclass
-        }
-        return null
     }
 }
