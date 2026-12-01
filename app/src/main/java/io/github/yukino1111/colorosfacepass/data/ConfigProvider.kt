@@ -13,6 +13,7 @@ class ConfigProvider : ContentProvider() {
         const val KEY_MODE = "mode"
         const val KEY_PACKAGES = "packages"
         const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
+        const val KEY_CLONE_FACE_KEYS = "clone_face_keys"
     }
 
     override fun onCreate(): Boolean = true
@@ -27,10 +28,12 @@ class ConfigProvider : ContentProvider() {
             val mode = ConfigManager.getMode(ctx)
             val packages = ArrayList(ConfigManager.getPackages(ctx))
             val hardwareCrypto = ConfigManager.isHardwareCryptoEnabled(ctx)
+            val cloneFaceKeys = ConfigManager.isCloneFaceKeysEnabled(ctx)
             return Bundle().apply {
                 putString(KEY_MODE, mode)
                 putStringArrayList(KEY_PACKAGES, packages)
                 putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
+                putBoolean(KEY_CLONE_FACE_KEYS, cloneFaceKeys)
             }
         }
         return null

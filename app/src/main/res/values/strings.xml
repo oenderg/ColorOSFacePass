@@ -36,4 +36,8 @@
     <string name="confirm_turn_on">开启</string>
     <string name="nav_apps">应用</string>
     <string name="nav_settings">设置</string>
+    <string name="clone_face_keys_title">应用分身的密钥也可用人脸</string>
+    <string name="clone_face_keys_desc">允许人脸解锁应用分身中受密钥保护的操作（需开启硬件密钥库人脸解锁）</string>
+    <string name="clone_face_keys_warning_title">分身应用将重置生物识别</string>
+    <string name="clone_face_keys_warning">已用指纹保护密钥的分身应用会把这视为新增的生物识别，需要在这些应用中重新开启一次生物识别登录。之后关闭此选项不会造成影响。</string>
 </resources>

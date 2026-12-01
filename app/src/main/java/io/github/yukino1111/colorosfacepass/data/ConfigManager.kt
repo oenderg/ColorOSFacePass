@@ -13,6 +13,7 @@ object ConfigManager {
     const val KEY_MODE = "mode"
     const val KEY_PACKAGES = "packages"
     const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
+    const val KEY_CLONE_FACE_KEYS = "clone_face_keys"
 
     const val MODE_WHITELIST = "whitelist"
     const val MODE_BLACKLIST = "blacklist"
@@ -59,7 +60,17 @@ object ConfigManager {
         context: Context,
         enabled: Boolean,
     ) {
-        persistConfig(context, getMode(context), getPackages(context), enabled)
+        persistConfig(context, getMode(context), getPackages(context), enabled, isCloneFaceKeysEnabled(context))
+    }
+
+    /** Face for Keystore keys in app clones. Only has an effect while Hardware Keystore Face Unlock is on. */
+    fun isCloneFaceKeysEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_CLONE_FACE_KEYS, false)
+
+    fun setCloneFaceKeysEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        persistConfig(context, getMode(context), getPackages(context), isHardwareCryptoEnabled(context), enabled)
     }
 
     fun saveConfig(
@@ -67,7 +78,7 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
     ) {
-        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context))
+        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context), isCloneFaceKeysEnabled(context))
     }
 
     private fun persistConfig(
@@ -75,15 +86,17 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
         hardwareCrypto: Boolean,
+        cloneFaceKeys: Boolean,
     ) {
         getLocalPrefs(context)
             .edit()
             .putString(KEY_MODE, mode)
             .putStringSet(KEY_PACKAGES, packages)
             .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
+            .putBoolean(KEY_CLONE_FACE_KEYS, cloneFaceKeys)
             .apply()
 
-        syncValuesToRemote(mode, packages, hardwareCrypto)
+        syncValuesToRemote(mode, packages, hardwareCrypto, cloneFaceKeys)
     }
 
     private fun syncToRemote(context: Context) {
@@ -91,6 +104,7 @@ object ConfigManager {
             mode = getMode(context),
             packages = getPackages(context),
             hardwareCrypto = isHardwareCryptoEnabled(context),
+            cloneFaceKeys = isCloneFaceKeysEnabled(context),
         )
     }
 
@@ -98,6 +112,7 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
         hardwareCrypto: Boolean,
+        cloneFaceKeys: Boolean,
     ) {
         runCatching {
             xposedService?.let { service ->
@@ -107,6 +122,7 @@ object ConfigManager {
                     .putString(KEY_MODE, mode)
                     .putStringSet(KEY_PACKAGES, packages)
                     .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
+                    .putBoolean(KEY_CLONE_FACE_KEYS, cloneFaceKeys)
                     .commit()
             }
         }.onFailure {
@@ -121,6 +137,7 @@ object ConfigManager {
         getPackages(context).forEach { array.put(it) }
         root.put(KEY_PACKAGES, array)
         root.put(KEY_HARDWARE_CRYPTO, isHardwareCryptoEnabled(context))
+        root.put(KEY_CLONE_FACE_KEYS, isCloneFaceKeysEnabled(context))
         return root.toString(2)
     }
 
@@ -142,7 +159,13 @@ object ConfigManager {
                 } else {
                     isHardwareCryptoEnabled(context)
                 }
-            persistConfig(context, mode, packages, hardwareCrypto)
+            val cloneFaceKeys =
+                if (root.has(KEY_CLONE_FACE_KEYS)) {
+                    root.optBoolean(KEY_CLONE_FACE_KEYS, false)
+                } else {
+                    isCloneFaceKeysEnabled(context)
+                }
+            persistConfig(context, mode, packages, hardwareCrypto, cloneFaceKeys)
             true
         }.getOrDefault(false)
 }

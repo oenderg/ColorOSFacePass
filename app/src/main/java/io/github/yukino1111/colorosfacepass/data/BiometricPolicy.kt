@@ -81,15 +81,31 @@ internal object BiometricPolicy {
 
     /**
      * ColorOS lends an app clone (a `profile.CLONE` user such as 999, 998, 997) the main user's fingerprint by mapping
-     * its user id to its parent; face gets no such mapping. Returns the user whose face should answer, or null to
-     * leave the request alone. [cloneParent] is the parent of [userId] if it is a clone, else null. Key-bound
-     * requests are left alone: the clone's keys are bound to the fingerprint id only, and adding face's id for the
-     * clone would invalidate them.
+     * its user id to its parent; face gets no such mapping. Returns the user whose face should answer a clone's
+     * prompt, or null to leave it alone. [cloneParent] is the parent of [userId] if it is a clone, else null.
+     * Key-bound requests (operationId != 0) need [cloneKeysEnabled]: only then does the clone's biometric id list
+     * contain face, so the clone's keys can accept a face token.
      */
     fun faceUserForCloneRequest(
         userId: Int,
         cloneParent: Int?,
         operationId: Long,
         packageAllowed: Boolean,
-    ): Int? = if (cloneParent != null && cloneParent != userId && operationId == 0L && packageAllowed) cloneParent else null
+        cloneKeysEnabled: Boolean = false,
+    ): Int? {
+        if (cloneParent == null || cloneParent == userId || !packageAllowed) return null
+        if (operationId != 0L && !cloneKeysEnabled) return null
+        return cloneParent
+    }
+
+    /**
+     * For Keystore's biometric id list of a clone (getAuthenticatorIds): the user whose face id to report, or null to
+     * leave face out. Off by default, because a new id in that list makes Android report every existing biometric
+     * key of the clone's apps as permanently invalidated (one-time re-enrolment in those apps).
+     */
+    fun faceUserForCloneIdList(
+        userId: Int,
+        cloneParent: Int?,
+        cloneKeysEnabled: Boolean,
+    ): Int? = if (cloneKeysEnabled && cloneParent != null && cloneParent != userId) cloneParent else null
 }

@@ -36,4 +36,8 @@
     <string name="confirm_turn_on">Turn on</string>
     <string name="nav_apps">Apps</string>
     <string name="nav_settings">Settings</string>
+    <string name="clone_face_keys_title">Face for Keys in App Clones</string>
+    <string name="clone_face_keys_desc">Let face unlock key-protected actions in cloned apps (needs Hardware Keystore Face Unlock)</string>
+    <string name="clone_face_keys_warning_title">Cloned apps will reset biometrics</string>
+    <string name="clone_face_keys_warning">Cloned apps that already protect a key with fingerprint will see this as a new biometric and ask you to set up biometric login again, once. Turning this off later doesn\'t break anything.</string>
 </resources>

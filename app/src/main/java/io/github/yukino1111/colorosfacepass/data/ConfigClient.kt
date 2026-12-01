@@ -29,6 +29,10 @@ object ConfigClient {
     var cachedHardwareCrypto: Boolean = false
         private set
 
+    @Volatile
+    var cachedCloneFaceKeys: Boolean = false
+        private set
+
     fun refresh(context: Context? = null) {
         val now = SystemClock.uptimeMillis()
         if (now - lastFetchTime < TTL_MS && lastFetchTime != 0L) {
@@ -46,6 +50,7 @@ object ConfigClient {
                     cachedMode = bundle.getString("mode", "whitelist") ?: "whitelist"
                     cachedPackages = bundle.getStringArrayList("packages")?.toSet() ?: emptySet()
                     cachedHardwareCrypto = bundle.getBoolean(ConfigProvider.KEY_HARDWARE_CRYPTO, false)
+                    cachedCloneFaceKeys = bundle.getBoolean(ConfigProvider.KEY_CLONE_FACE_KEYS, false)
                     lastFetchTime = now
                     hasLoadedValidConfig = true
                     fetched = true
@@ -53,7 +58,7 @@ object ConfigClient {
                         module.log(
                             Log.INFO,
                             TAG,
-                            "ConfigClient refreshed via ContentProvider: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto",
+                            "ConfigClient refreshed via ContentProvider: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, cloneKeys=$cachedCloneFaceKeys",
                         )
                     }
                 }
@@ -72,6 +77,7 @@ object ConfigClient {
                     cachedMode = prefs.getString("mode", "whitelist") ?: "whitelist"
                     cachedPackages = prefs.getStringSet("packages", emptySet()) ?: emptySet()
                     cachedHardwareCrypto = prefs.getBoolean(ConfigManager.KEY_HARDWARE_CRYPTO, false)
+                    cachedCloneFaceKeys = prefs.getBoolean(ConfigManager.KEY_CLONE_FACE_KEYS, false)
                     lastFetchTime = now
                     hasLoadedValidConfig = true
                     fetched = true
@@ -79,7 +85,7 @@ object ConfigClient {
                         module.log(
                             Log.INFO,
                             TAG,
-                            "ConfigClient refreshed via remotePrefs: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, pkgs=$cachedPackages",
+                            "ConfigClient refreshed via remotePrefs: mode=$cachedMode, count=${cachedPackages.size}, hwCrypto=$cachedHardwareCrypto, cloneKeys=$cachedCloneFaceKeys, pkgs=$cachedPackages",
                         )
                     }
                 } else {
@@ -126,5 +132,13 @@ object ConfigClient {
             return false
         }
         return cachedHardwareCrypto
+    }
+
+    fun isCloneFaceKeysEnabled(context: Context?): Boolean {
+        refresh(context)
+        if (!hasLoadedValidConfig) {
+            return false
+        }
+        return cachedCloneFaceKeys
     }
 }
