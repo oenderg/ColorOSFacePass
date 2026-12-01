@@ -17,8 +17,21 @@ object ColorOSFaceFixHook {
 
     private val pendingOperationIds = Collections.synchronizedMap(WeakHashMap<Any, Long>())
     private val currentOperationId = ThreadLocal<Long>()
+
+    /** The operation id of the request whose PreAuthInfo is being created on this thread (0 if none). */
+    internal fun currentOperationIdForCreate(): Long = currentOperationId.get() ?: 0L
+
+    /**
+     * True only while a prompt's PreAuthInfo is created, and never inside getAuthenticatorIds (Keystore's list of
+     * biometric ids for a user, which must not change or existing keys are reported as invalidated).
+     */
+    internal fun isCheckingPromptSensors(): Boolean = inPreAuthCreate.get() == true && inGetAuthenticatorIds.get() != true
+
     private val allowFaceUpgrade = ThreadLocal<Boolean>()
     private val inGetAuthenticatorIds = ThreadLocal<Boolean>()
+
+    /** Set while PreAuthInfo.create runs, i.e. while an actual prompt's sensors are being checked. */
+    private val inPreAuthCreate = ThreadLocal<Boolean>()
 
     @Volatile
     private var sensorModalityField: Field? = null
@@ -220,10 +233,12 @@ object ColorOSFaceFixHook {
                     val promptInfo = chain.getArg(promptInfoIndex)
                     val opId = promptInfo?.let { pendingOperationIds.remove(it) } ?: 0L
                     currentOperationId.set(opId)
+                    inPreAuthCreate.set(true)
                     try {
                         chain.proceed()
                     } finally {
                         currentOperationId.remove()
+                        inPreAuthCreate.remove()
                     }
                 }
             }
@@ -446,7 +461,7 @@ object ColorOSFaceFixHook {
         return ConfigClient.isHardwareCryptoEnabled(context)
     }
 
-    private fun isPackageAllowed(packageName: String): Boolean {
+    internal fun isPackageAllowed(packageName: String): Boolean {
         val context = getOrFindSystemContext()
         return ConfigClient.isAllowed(context, packageName)
     }

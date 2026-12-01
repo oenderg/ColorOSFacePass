@@ -10,6 +10,7 @@ import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.hook.BiometricBypassHook
 import io.github.yukino1111.colorosfacepass.hook.ColorOSFaceFixHook
+import io.github.yukino1111.colorosfacepass.hook.MultiAppFaceHook
 
 internal const val TAG = "ColorOSFacePass"
 private const val TARGET_PACKAGE = "com.android.systemui"
@@ -35,6 +36,11 @@ class ColorOSFacePassModule : XposedModule() {
             ColorOSFaceFixHook.hook(param.classLoader)
         } catch (e: Throwable) {
             log(Log.ERROR, TAG, "failed to install ColorOSFaceFixHook", e)
+        }
+        try {
+            MultiAppFaceHook.hook(param.classLoader)
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "failed to install MultiAppFaceHook", e)
         }
     }
 
@@ -75,6 +81,11 @@ class ColorOSFacePassModule : XposedModule() {
                 ColorOSFaceFixHook.hook(classLoader)
             } catch (e: Throwable) {
                 log(Log.ERROR, TAG, "hot-reload failed to install ColorOSFaceFixHook", e)
+            }
+            try {
+                MultiAppFaceHook.hook(classLoader)
+            } catch (e: Throwable) {
+                log(Log.ERROR, TAG, "hot-reload failed to install MultiAppFaceHook", e)
             }
         }
     }

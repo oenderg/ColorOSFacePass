@@ -3,6 +3,7 @@ package io.github.yukino1111.colorosfacepass
 import io.github.yukino1111.colorosfacepass.data.BiometricPolicy
 import io.github.yukino1111.colorosfacepass.data.ConfigManager
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -148,5 +149,17 @@ class BiometricPolicyTest {
         assertFalse(BiometricPolicy.isCoexSensorSet(intArrayOf(1, 2), listOf(1), listOf(4)))
         assertFalse(BiometricPolicy.isCoexSensorSet(intArrayOf(1, 4), emptyList(), listOf(4)))
         assertTrue(BiometricPolicy.isCoexSensorSet(intArrayOf(1, 4), listOf(1), listOf(4)))
+    }
+
+    @Test
+    fun `clone face requests map to the parent user only without a key and for allowed apps`() {
+        for (clone in listOf(999, 998, 997)) {
+            assertEquals(0, BiometricPolicy.faceUserForCloneRequest(clone, cloneParent = 0, operationId = 0L, packageAllowed = true))
+        }
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, cloneParent = 0, operationId = 42L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(999, cloneParent = 0, operationId = 0L, packageAllowed = false))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(0, cloneParent = null, operationId = 0L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(10, cloneParent = null, operationId = 0L, packageAllowed = true))
+        assertNull(BiometricPolicy.faceUserForCloneRequest(5, cloneParent = 5, operationId = 0L, packageAllowed = true))
     }
 }
