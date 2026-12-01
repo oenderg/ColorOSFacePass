@@ -50,6 +50,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSearch: TextInputEditText
     private lateinit var toggleMode: MaterialButtonToggleGroup
     private lateinit var switchHardwareCrypto: MaterialSwitch
+
+    /** True while a switch is being set from code, so its listener does not react. */
+    private var updatingSwitchFromCode = false
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var tvCount: TextView
     private lateinit var rvApps: RecyclerView
@@ -160,7 +163,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         switchHardwareCrypto.setOnCheckedChangeListener { _, isChecked ->
-            ConfigManager.setHardwareCryptoEnabled(this, isChecked)
+            if (updatingSwitchFromCode) return@setOnCheckedChangeListener
+            if (isChecked) {
+                confirmHardwareCrypto()
+            } else {
+                // Removing face's id never invalidates keys, so turning off applies right away.
+                ConfigManager.setHardwareCryptoEnabled(this, false)
+            }
         }
 
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -175,6 +184,27 @@ class MainActivity : AppCompatActivity() {
             updateCountText()
             checkEmptyState()
         }
+    }
+
+    /**
+     * Turning on adds face to the biometric ids apps' keys are bound to. Apps that already protect a key with
+     * fingerprint then see a "new biometric" and make the user set up biometric login again, once. Ask first.
+     */
+    private fun confirmHardwareCrypto() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.hardware_crypto_warning_title)
+            .setMessage(R.string.hardware_crypto_warning)
+            .setPositiveButton(R.string.confirm_turn_on) { _, _ ->
+                ConfigManager.setHardwareCryptoEnabled(this, true)
+            }.setNegativeButton(R.string.dialog_cancel, null)
+            .setOnDismissListener { setHardwareCryptoSwitch(ConfigManager.isHardwareCryptoEnabled(this)) }
+            .show()
+    }
+
+    private fun setHardwareCryptoSwitch(checked: Boolean) {
+        updatingSwitchFromCode = true
+        switchHardwareCrypto.isChecked = checked
+        updatingSwitchFromCode = false
     }
 
     private fun loadApps() {
@@ -332,7 +362,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         toggleMode.check(R.id.btn_whitelist)
                     }
-                    switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
+                    setHardwareCryptoSwitch(ConfigManager.isHardwareCryptoEnabled(this))
                     loadApps()
                 } else {
                     Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()

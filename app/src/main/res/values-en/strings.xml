@@ -31,4 +31,7 @@
     <string name="language_switch_cd">Switch language</string>
     <string name="hardware_crypto_title">Hardware Keystore Face Unlock</string>
     <string name="hardware_crypto_desc">Allow face unlock for CryptoObject / banking keys (apps re-enable biometrics once; requires TEE-signed Face HAT)</string>
+    <string name="hardware_crypto_warning_title">Apps will reset biometrics</string>
+    <string name="hardware_crypto_warning">Apps that already protect a key with your fingerprint (banking apps, password managers, passkeys) will see face as a new biometric and ask you to set up biometric login again, once. Turning this off later doesn\'t break anything.</string>
+    <string name="confirm_turn_on">Turn on</string>
 </resources>
