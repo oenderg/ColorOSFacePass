@@ -10,6 +10,8 @@ import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import io.github.yukino1111.colorosfacepass.data.ConfigClient
 import io.github.yukino1111.colorosfacepass.hook.BiometricBypassHook
 import io.github.yukino1111.colorosfacepass.hook.ColorOSFaceFixHook
+import io.github.yukino1111.colorosfacepass.hook.FaceHintHook
+import io.github.yukino1111.colorosfacepass.hook.LiveUpdatesGrantHook
 
 internal const val TAG = "ColorOSFacePass"
 private const val TARGET_PACKAGE = "com.android.systemui"
@@ -35,6 +37,16 @@ class ColorOSFacePassModule : XposedModule() {
             ColorOSFaceFixHook.hook(param.classLoader)
         } catch (e: Throwable) {
             log(Log.ERROR, TAG, "failed to install ColorOSFaceFixHook", e)
+        }
+        try {
+            FaceHintHook.hook(param.classLoader)
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "failed to install FaceHintHook", e)
+        }
+        try {
+            LiveUpdatesGrantHook.hook(param.classLoader, systemReady = false)
+        } catch (e: Throwable) {
+            log(Log.ERROR, TAG, "failed to install LiveUpdatesGrantHook", e)
         }
     }
 
@@ -75,6 +87,16 @@ class ColorOSFacePassModule : XposedModule() {
                 ColorOSFaceFixHook.hook(classLoader)
             } catch (e: Throwable) {
                 log(Log.ERROR, TAG, "hot-reload failed to install ColorOSFaceFixHook", e)
+            }
+            try {
+                FaceHintHook.hook(classLoader)
+            } catch (e: Throwable) {
+                log(Log.ERROR, TAG, "hot-reload failed to install FaceHintHook", e)
+            }
+            try {
+                LiveUpdatesGrantHook.hook(classLoader, systemReady = true)
+            } catch (e: Throwable) {
+                log(Log.ERROR, TAG, "hot-reload failed to install LiveUpdatesGrantHook", e)
             }
         }
     }

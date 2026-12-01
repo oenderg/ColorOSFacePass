@@ -13,6 +13,7 @@ object ConfigManager {
     const val KEY_MODE = "mode"
     const val KEY_PACKAGES = "packages"
     const val KEY_HARDWARE_CRYPTO = "hardware_crypto"
+    const val KEY_FACE_HINT = "face_hint"
 
     const val MODE_WHITELIST = "whitelist"
     const val MODE_BLACKLIST = "blacklist"
@@ -59,7 +60,17 @@ object ConfigManager {
         context: Context,
         enabled: Boolean,
     ) {
-        persistConfig(context, getMode(context), getPackages(context), enabled)
+        persistConfig(context, getMode(context), getPackages(context), enabled, isFaceHintEnabled(context))
+    }
+
+    /** Fluid Cloud "looking for your face" hint while face recognition runs in an app prompt. */
+    fun isFaceHintEnabled(context: Context): Boolean = getLocalPrefs(context).getBoolean(KEY_FACE_HINT, false)
+
+    fun setFaceHintEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) {
+        persistConfig(context, getMode(context), getPackages(context), isHardwareCryptoEnabled(context), enabled)
     }
 
     fun saveConfig(
@@ -67,7 +78,7 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
     ) {
-        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context))
+        persistConfig(context, mode, packages, isHardwareCryptoEnabled(context), isFaceHintEnabled(context))
     }
 
     private fun persistConfig(
@@ -75,15 +86,17 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
         hardwareCrypto: Boolean,
+        faceHint: Boolean,
     ) {
         getLocalPrefs(context)
             .edit()
             .putString(KEY_MODE, mode)
             .putStringSet(KEY_PACKAGES, packages)
             .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
+            .putBoolean(KEY_FACE_HINT, faceHint)
             .apply()
 
-        syncValuesToRemote(mode, packages, hardwareCrypto)
+        syncValuesToRemote(mode, packages, hardwareCrypto, faceHint)
     }
 
     private fun syncToRemote(context: Context) {
@@ -91,6 +104,7 @@ object ConfigManager {
             mode = getMode(context),
             packages = getPackages(context),
             hardwareCrypto = isHardwareCryptoEnabled(context),
+            faceHint = isFaceHintEnabled(context),
         )
     }
 
@@ -98,6 +112,7 @@ object ConfigManager {
         mode: String,
         packages: Set<String>,
         hardwareCrypto: Boolean,
+        faceHint: Boolean,
     ) {
         runCatching {
             xposedService?.let { service ->
@@ -107,6 +122,7 @@ object ConfigManager {
                     .putString(KEY_MODE, mode)
                     .putStringSet(KEY_PACKAGES, packages)
                     .putBoolean(KEY_HARDWARE_CRYPTO, hardwareCrypto)
+                    .putBoolean(KEY_FACE_HINT, faceHint)
                     .commit()
             }
         }.onFailure {
@@ -121,6 +137,7 @@ object ConfigManager {
         getPackages(context).forEach { array.put(it) }
         root.put(KEY_PACKAGES, array)
         root.put(KEY_HARDWARE_CRYPTO, isHardwareCryptoEnabled(context))
+        root.put(KEY_FACE_HINT, isFaceHintEnabled(context))
         return root.toString(2)
     }
 
@@ -142,7 +159,13 @@ object ConfigManager {
                 } else {
                     isHardwareCryptoEnabled(context)
                 }
-            persistConfig(context, mode, packages, hardwareCrypto)
+            val faceHint =
+                if (root.has(KEY_FACE_HINT)) {
+                    root.optBoolean(KEY_FACE_HINT, false)
+                } else {
+                    isFaceHintEnabled(context)
+                }
+            persistConfig(context, mode, packages, hardwareCrypto, faceHint)
             true
         }.getOrDefault(false)
 }

@@ -1,5 +1,6 @@
 package io.github.yukino1111.colorosfacepass.ui
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,6 +9,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -39,6 +41,7 @@ import io.github.yukino1111.colorosfacepass.BuildConfig
 import io.github.yukino1111.colorosfacepass.R
 import io.github.yukino1111.colorosfacepass.data.AppInfo
 import io.github.yukino1111.colorosfacepass.data.ConfigManager
+import io.github.yukino1111.colorosfacepass.data.FaceHintNotifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +54,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSearch: TextInputEditText
     private lateinit var toggleMode: MaterialButtonToggleGroup
     private lateinit var switchHardwareCrypto: MaterialSwitch
+    private lateinit var switchFaceHint: MaterialSwitch
+    private lateinit var tvFaceHintStatus: TextView
+    private lateinit var btnAllowLiveUpdates: MaterialButton
     private lateinit var bottomNav: BottomNavigationView
     private lateinit var appsHeader: View
     private lateinit var pageApps: View
@@ -115,6 +121,9 @@ class MainActivity : AppCompatActivity() {
         etSearch = findViewById(R.id.et_search)
         toggleMode = findViewById(R.id.toggle_mode)
         switchHardwareCrypto = findViewById(R.id.switch_hardware_crypto)
+        switchFaceHint = findViewById(R.id.switch_face_hint)
+        tvFaceHintStatus = findViewById(R.id.tv_face_hint_status)
+        btnAllowLiveUpdates = findViewById(R.id.btn_allow_live_updates)
         bottomNav = findViewById(R.id.bottom_nav)
         appsHeader = findViewById(R.id.apps_header)
         pageApps = findViewById(R.id.page_apps)
@@ -144,6 +153,7 @@ class MainActivity : AppCompatActivity() {
 
         // Set initial hardware crypto toggle state
         switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
+        switchFaceHint.isChecked = ConfigManager.isFaceHintEnabled(this)
 
         // Set initial filter chip
         chipGroupFilter.check(R.id.chip_all)
@@ -211,6 +221,35 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        switchFaceHint.setOnCheckedChangeListener { _, isChecked ->
+            ConfigManager.setFaceHintEnabled(this, isChecked)
+            if (isChecked) {
+                FaceHintNotifications.ensureChannel(this)
+                if (FaceHintNotifications.blocker(this) == FaceHintNotifications.Blocker.NOTIFICATIONS) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                }
+            }
+            updateFaceHintStatus()
+        }
+
+        tvFaceHintStatus.setOnClickListener {
+            when (FaceHintNotifications.blocker(this)) {
+                FaceHintNotifications.Blocker.NOTIFICATIONS -> {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                }
+
+                FaceHintNotifications.Blocker.LIVE_UPDATES -> {
+                    openLiveUpdateSettings()
+                }
+
+                FaceHintNotifications.Blocker.NONE -> {
+                    Unit
+                }
+            }
+        }
+
+        btnAllowLiveUpdates.setOnClickListener { allowLiveUpdates() }
+
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
             val filter =
                 when (checkedIds.firstOrNull()) {
@@ -222,6 +261,75 @@ class MainActivity : AppCompatActivity() {
             adapter.setFilter(filter)
             updateCountText()
             checkEmptyState()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ConfigManager.isFaceHintEnabled(this)) FaceHintNotifications.ensureChannel(this)
+        updateFaceHintStatus()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS) updateFaceHintStatus()
+    }
+
+    /** Shows what the user still has to allow for the Fluid Cloud hint, if anything. */
+    private fun updateFaceHintStatus() {
+        val blocker =
+            if (ConfigManager.isFaceHintEnabled(this)) FaceHintNotifications.blocker(this) else FaceHintNotifications.Blocker.NONE
+        when (blocker) {
+            FaceHintNotifications.Blocker.NONE -> {
+                tvFaceHintStatus.visibility = View.GONE
+            }
+
+            FaceHintNotifications.Blocker.NOTIFICATIONS -> {
+                tvFaceHintStatus.setText(R.string.face_hint_needs_notifications)
+                tvFaceHintStatus.visibility = View.VISIBLE
+            }
+
+            FaceHintNotifications.Blocker.LIVE_UPDATES -> {
+                tvFaceHintStatus.setText(R.string.face_hint_needs_live_updates)
+                tvFaceHintStatus.visibility = View.VISIBLE
+            }
+        }
+        btnAllowLiveUpdates.visibility =
+            if (blocker == FaceHintNotifications.Blocker.LIVE_UPDATES) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Asks the module's system_server hook to turn on Live updates for this app (signature-protected
+     * broadcast). Falls back to the system setting if it is still off shortly after.
+     */
+    private fun allowLiveUpdates() {
+        btnAllowLiveUpdates.isEnabled = false
+        sendBroadcast(
+            Intent(FaceHintNotifications.ACTION_ALLOW_LIVE_UPDATES).setPackage("android"),
+            FaceHintNotifications.PERMISSION_MODULE_CONTROL,
+        )
+        btnAllowLiveUpdates.postDelayed({
+            btnAllowLiveUpdates.isEnabled = true
+            if (FaceHintNotifications.blocker(this) == FaceHintNotifications.Blocker.LIVE_UPDATES) {
+                Toast.makeText(this, R.string.face_hint_allow_failed, Toast.LENGTH_SHORT).show()
+                openLiveUpdateSettings()
+            }
+            updateFaceHintStatus()
+        }, 600)
+    }
+
+    private fun openLiveUpdateSettings() {
+        val promotion =
+            Intent(FaceHintNotifications.PROMOTION_SETTINGS_ACTION).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        val fallback =
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        if (runCatching { startActivity(promotion) }.isFailure) {
+            runCatching { startActivity(fallback) }
         }
     }
 
@@ -409,6 +517,7 @@ class MainActivity : AppCompatActivity() {
                         toggleMode.check(R.id.btn_whitelist)
                     }
                     setHardwareCryptoSwitch(ConfigManager.isHardwareCryptoEnabled(this))
+                    switchFaceHint.isChecked = ConfigManager.isFaceHintEnabled(this)
                     loadApps()
                 } else {
                     Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()
@@ -474,6 +583,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        const val REQUEST_NOTIFICATIONS = 42
         const val STATE_TAB = "tab"
     }
 }

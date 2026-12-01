@@ -36,4 +36,13 @@
     <string name="confirm_turn_on">Turn on</string>
     <string name="nav_apps">Apps</string>
     <string name="nav_settings">Settings</string>
+    <string name="face_hint_title">Fluid Cloud Face Hint</string>
+    <string name="face_hint_desc">Show \"Looking for your face\" in Fluid Cloud while face recognition runs in an app prompt</string>
+    <string name="face_hint_notif_title">Looking for your face</string>
+    <string name="face_hint_chip">Face</string>
+    <string name="face_hint_channel">Face recognition hint</string>
+    <string name="face_hint_needs_notifications">Notifications are off for this app. Tap to allow.</string>
+    <string name="face_hint_needs_live_updates">Live updates are off for this app. Tap to turn them on.</string>
+    <string name="face_hint_allow_live_updates">Allow Live updates</string>
+    <string name="face_hint_allow_failed">Couldn\'t allow it automatically. Opening settings.</string>
 </resources>
