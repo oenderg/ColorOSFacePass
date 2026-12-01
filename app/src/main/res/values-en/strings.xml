@@ -34,4 +34,6 @@
     <string name="hardware_crypto_warning_title">Apps will reset biometrics</string>
     <string name="hardware_crypto_warning">Apps that already protect a key with your fingerprint (banking apps, password managers, passkeys) will see face as a new biometric and ask you to set up biometric login again, once. Turning this off later doesn\'t break anything.</string>
     <string name="confirm_turn_on">Turn on</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_settings">Settings</string>
 </resources>
